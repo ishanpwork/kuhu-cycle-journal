@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User, X } from 'lucide-react';
+import { BarChart3, BotMessageSquare, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User, X } from 'lucide-react';
 import { CalendarView } from './components/CalendarView';
 import { CycleRangePicker } from './components/CycleRangePicker';
 import { CycleRing } from './components/CycleRing';
@@ -416,7 +416,16 @@ export const App: React.FC = () => {
         <div className="header-right-group">
           <button type="button" className="goal-pill" onClick={() => setTab('profile')}>
             <PhaseIcon phase={prediction.currentPhase} size={14} />
-            {GOAL_LABELS[settings.goal]}
+            <span className="goal-pill-label">{GOAL_LABELS[settings.goal]}</span>
+          </button>
+          <button
+            type="button"
+            className="ai-header-btn"
+            aria-label="Open Kuhu AI chat"
+            title="Kuhu AI chat"
+            onClick={() => setShowAiModal(true)}
+          >
+            <BotMessageSquare size={18} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -719,9 +728,7 @@ export const App: React.FC = () => {
           prediction={prediction}
           settings={settings}
           onSaveLog={handleSaveLog}
-          onSaveApiKey={(apiKey) =>
-            void handleUpdateSettings({ ...settings, geminiApiKey: apiKey })
-          }
+          onOpenProfile={() => setTab('profile')}
           onClose={() => setShowAiModal(false)}
         />
       )}

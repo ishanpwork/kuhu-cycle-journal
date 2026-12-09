@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { Check, KeyRound, Send, Sparkles, Wand2, X } from 'lucide-react';
+import { Check, Send, Sparkles, Wand2, X } from 'lucide-react';
 import {
   askGeminiCoach,
-  getGeminiProxyUrl,
   isGeminiAvailable,
   parseCheckinWithGemini,
   parseNaturalCheckinOffline,
@@ -18,7 +17,7 @@ interface KuhuAiModalProps {
   prediction: CyclePrediction;
   settings: UserSettings;
   onSaveLog: (log: DailyLog) => Promise<void>;
-  onSaveApiKey: (apiKey: string | undefined) => void;
+  onOpenProfile?: () => void;
   onClose: () => void;
 }
 
@@ -35,18 +34,14 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
   prediction,
   settings,
   onSaveLog,
-  onSaveApiKey,
+  onOpenProfile,
   onClose,
 }) => {
   const [mode, setMode] = useState<'ask' | 'smart_log'>('ask');
   const [query, setQuery] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
   const [parsedPreview, setParsedPreview] = useState<DailyLog | null>(null);
-  const [keyDraft, setKeyDraft] = useState(settings.geminiApiKey ?? '');
-  const hasCustomKey = Boolean(settings.geminiApiKey?.trim());
-  const hasProxy = Boolean(getGeminiProxyUrl());
   const aiReady = isGeminiAvailable(settings.geminiApiKey);
-  const [showKeyBox, setShowKeyBox] = useState(!aiReady);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,8 +49,7 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
     const q = (promptText ?? query).trim();
     if (!q || busy) return;
     if (!aiReady) {
-      setShowKeyBox(true);
-      setError('Add your free Google AI Studio Gemini key below (or switch to Smart log—it works offline!).');
+      setError('Add a Gemini key in Profile → Kuhu AI (Gemini), or use Smart chat-to-log offline.');
       return;
     }
 
@@ -139,45 +133,21 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
               <Wand2 size={14} />
               Smart chat-to-log
             </button>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setShowKeyBox((v) => !v)}
-            >
-              <KeyRound size={14} />
-              {hasCustomKey ? 'Custom key' : hasProxy ? 'Built-in AI' : 'Add Gemini key'}
-            </button>
           </div>
 
-          {showKeyBox && (
-            <div className="bridge-guide-box">
-              <label className="field-label" htmlFor="gemini-key-inline">
-                {hasProxy
-                  ? 'Built-in Kuhu Gemini AI is active · Optional custom key override'
-                  : 'Free Gemini API Key (Google AI Studio · stays on iPhone)'}
-              </label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  id="gemini-key-inline"
-                  type="password"
-                  placeholder="AIza..."
-                  className="text-input"
-                  value={keyDraft}
-                  onChange={(e) => setKeyDraft(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ flex: '0 0 auto' }}
-                  onClick={() => {
-                    onSaveApiKey(keyDraft.trim() || undefined);
-                    setShowKeyBox(false);
-                    setError(null);
-                  }}
-                >
-                  Save
-                </button>
-              </div>
+          {!aiReady && mode === 'ask' && onOpenProfile && (
+            <div className="bridge-guide-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <span>AI chat needs a Gemini key in Profile settings.</span>
+              <button
+                type="button"
+                className="chip active"
+                onClick={() => {
+                  onClose();
+                  onOpenProfile();
+                }}
+              >
+                Open Profile
+              </button>
             </div>
           )}
 

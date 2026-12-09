@@ -56,6 +56,7 @@ textarea:focus-visible {
 .brand-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .brand-date-line {
@@ -72,12 +73,36 @@ textarea:focus-visible {
   letter-spacing: -0.02em;
   margin: 0;
   color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-right-group {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.ai-header-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--accent-menstrual-soft);
+  color: var(--accent-menstrual);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  box-shadow: 0 6px 16px rgba(54, 25, 36, 0.06);
+  transition: transform 0.12s ease;
+}
+
+.ai-header-btn:active {
+  transform: scale(0.95);
 }
 
 .mascot-header-btn {
@@ -90,6 +115,7 @@ textarea:focus-visible {
   place-items: center;
   cursor: pointer;
   padding: 0;
+  flex-shrink: 0;
   box-shadow: 0 6px 16px rgba(54, 25, 36, 0.06);
 }
 
@@ -98,14 +124,21 @@ textarea:focus-visible {
   align-items: center;
   gap: 6px;
   min-height: 36px;
-  padding: 7px 13px;
+  max-width: 132px;
+  padding: 7px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: rgba(255, 255, 255, 0.78);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--ink-secondary);
   cursor: pointer;
+}
+
+.goal-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .main-content {

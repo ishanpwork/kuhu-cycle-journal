@@ -5,6 +5,7 @@ import { formatDateRangeNoYear, getScrollableCalendarStrip } from './dates';
 import { buildInsightTickerItems } from './copy';
 import { App } from '../App';
 import { CycleRing } from '../components/CycleRing';
+import { KuhuAiModal } from '../components/KuhuAiModal';
 import { RunningInsightTip } from '../components/RunningInsightTip';
 import {
   buildScriptableWidgetCode,
@@ -466,5 +467,19 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
       })
     );
     expect(ringHtml).toContain('26–30d');
+
+    const aiModalHtml = renderToStaticMarkup(
+      React.createElement(KuhuAiModal, {
+        dateKey: '2026-12-09',
+        logs,
+        prediction: pred,
+        settings: DEFAULT_SETTINGS,
+        onSaveLog: async () => {},
+        onOpenProfile: () => {},
+        onClose: () => {},
+      })
+    );
+    expect(aiModalHtml).not.toContain('type="password"');
+    expect(aiModalHtml).not.toContain('gemini-key-inline');
   });
 });
