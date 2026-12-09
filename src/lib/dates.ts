@@ -77,3 +77,15 @@ export function getWeekStrip(centerKey: string): string[] {
   }
   return dates;
 }
+
+export function getScrollableCalendarStrip(
+  centerKey: string,
+  daysBefore = 45,
+  daysAfter = 45
+): string[] {
+  const dates: string[] = [];
+  for (let offset = -daysBefore; offset <= daysAfter; offset += 1) {
+    dates.push(addDays(centerKey, offset));
+  }
+  return dates;
+}

@@ -176,3 +176,119 @@ export function getSaveToast(log: DailyLog, name: string): string {
   }
   return `Saved, ${who}. Gold star for checking in.`;
 }
+
+export interface InsightTickerItem {
+  id: string;
+  tag: string;
+  text: string;
+}
+
+export function buildInsightTickerItems(
+  prediction: CyclePrediction,
+  logs: DailyLog[],
+  todayLog: DailyLog | undefined,
+  tone: CopyTone = 'warm_cheeky',
+  aiTip?: string | null
+): InsightTickerItem[] {
+  const items: InsightTickerItem[] = [];
+
+  if (aiTip && aiTip.trim()) {
+    items.push({
+      id: 'gemini-ai',
+      tag: 'Kuhu AI',
+      text: aiTip.trim(),
+    });
+  }
+
+  if (prediction.ovulationConfirmedBy === 'bbt_shift' && prediction.ovulationDate) {
+    items.push({
+      id: 'bbt-shift',
+      tag: 'BBT',
+      text: `Thermal shift confirmed around ${prediction.ovulationDate}—post-ovulation progesterone rise detected.`,
+    });
+  } else if (prediction.ovulationConfirmedBy === 'lh_test' && prediction.ovulationDate) {
+    items.push({
+      id: 'lh-peak',
+      tag: 'LH',
+      text: `Positive LH surge logged near ${prediction.ovulationDate}—fertile window calibrated.`,
+    });
+  }
+
+  if (prediction.currentCycleDay !== null) {
+    items.push({
+      id: 'rhythm',
+      tag: 'Pattern',
+      text: `Cycle Day ${prediction.currentCycleDay} · Typical cycle ${prediction.averageCycleLength}d (±${prediction.cycleLengthStdDev}d), period ~${prediction.averagePeriodLength}d.`,
+    });
+  }
+
+  const sleepWithCramps = logs.filter(
+    (l) => typeof l.sleepHours === 'number' && l.symptoms.includes('Cramps')
+  );
+  if (sleepWithCramps.length >= 2) {
+    const avg =
+      sleepWithCramps.reduce((sum, l) => sum + (l.sleepHours ?? 0), 0) / sleepWithCramps.length;
+    items.push({
+      id: 'sleep-tip',
+      tag: 'Insight',
+      text: `Cramp days average ${avg.toFixed(1)}h sleep—winding down 30m earlier helps ease tension.`,
+    });
+  }
+
+  if (prediction.currentPhase === 'menstrual') {
+    items.push({
+      id: 'phase-menstrual',
+      tag: 'Care',
+      text:
+        tone === 'sassy_funny'
+          ? 'Warm water, dark chocolate, and low expectations are scientifically valid today.'
+          : 'Iron-rich greens, ginger tea, and gentle heat help relax uterine cramps.',
+    });
+  } else if (prediction.currentPhase === 'follicular') {
+    items.push({
+      id: 'phase-follicular',
+      tag: 'Tip',
+      text: 'Rising estrogen boosts recovery & focus—great window for heavier workouts or creative sprints.',
+    });
+  } else if (prediction.currentPhase === 'fertile' || prediction.currentPhase === 'ovulation') {
+    items.push({
+      id: 'phase-fertile',
+      tag: 'Tip',
+      text: 'Estrogen & LH crest here—hydration + taking BBT at the same wake time sharpen shift detection.',
+    });
+  } else if (prediction.currentPhase === 'luteal') {
+    items.push({
+      id: 'phase-luteal',
+      tag: 'Tip',
+      text: 'Progesterone nudges resting warmth up slightly—complex carbs & magnesium steady afternoon energy.',
+    });
+  } else if (prediction.currentPhase === 'pregnancy') {
+    items.push({
+      id: 'phase-pregnancy',
+      tag: 'Care',
+      text: 'Small frequent hydration & prenatal support help steady energy across each week.',
+    });
+  } else {
+    items.push({
+      id: 'phase-fresh',
+      tag: 'Tip',
+      text: 'Tap any day in the scrollable strip to log flow, sleep, BBT, or ask Kuhu AI anytime.',
+    });
+  }
+
+  if (todayLog && todayLog.waterGlasses !== undefined && todayLog.waterGlasses < 4) {
+    items.push({
+      id: 'water-nudge',
+      tag: 'Hydrate',
+      text: `${todayLog.waterGlasses} glasses logged so far—a tall glass of water helps reduce bloating & fatigue.`,
+    });
+  } else {
+    items.push({
+      id: 'privacy-note',
+      tag: 'Private',
+      text: 'Zero accounts, zero trackers—tap this ticker anytime to ask Kuhu AI or smart-log in plain words.',
+    });
+  }
+
+  return items;
+}

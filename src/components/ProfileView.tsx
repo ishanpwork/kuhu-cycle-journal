@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { buildScriptableWidgetCode, buildShortcutPushUrl } from '../lib/appleHealthBridge';
 import { parseFloOrBackupText } from '../lib/floImport';
+import { getGeminiProxyUrl, isGeminiAvailable } from '../lib/geminiAi';
 import { createEmptyLog, exportSafeBackupToDevice, hashPin } from '../lib/storage';
 import { formatShortDate, todayKey } from '../lib/dates';
 import { CycleRangePicker } from './CycleRangePicker';
@@ -350,7 +351,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span>
               <span className="accordion-title">Kuhu AI (Gemini)</span>
               <span className="accordion-sub">
-                {settings.geminiApiKey ? 'Gemini 2.5 Flash ready' : 'Offline smart parser only'}
+                {settings.geminiApiKey
+                  ? 'Custom Gemini key active'
+                  : isGeminiAvailable(settings.geminiApiKey)
+                    ? 'Gemini 2.5 Flash · Active'
+                    : 'Offline smart parser only'}
               </span>
             </span>
           </span>
@@ -360,8 +365,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {openSection === 'ai' && (
           <div className="accordion-body">
             <p className="section-sub" style={{ marginBottom: 10 }}>
-              Paste a free key from Google AI Studio. Key stays strictly in your iPhone&apos;s local
-              storage; prompts send only anonymous cycle phase &amp; symptoms.
+              {getGeminiProxyUrl()
+                ? 'Gemini proxy is active (de-identified cycle context only). You can also override with your own Google AI Studio key below.'
+                : 'Paste a free key from Google AI Studio. Key stays strictly in your iPhone’s local storage; prompts send only anonymous cycle phase & symptoms.'}
             </p>
             <div style={{ display: 'flex', gap: 8 }}>
               <input

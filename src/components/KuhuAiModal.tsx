@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Check, KeyRound, Send, Sparkles, Wand2, X } from 'lucide-react';
 import {
   askGeminiCoach,
+  getGeminiProxyUrl,
+  isGeminiAvailable,
   parseCheckinWithGemini,
   parseNaturalCheckinOffline,
 } from '../lib/geminiAi';
@@ -41,16 +43,17 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
   const [answer, setAnswer] = useState<string | null>(null);
   const [parsedPreview, setParsedPreview] = useState<DailyLog | null>(null);
   const [keyDraft, setKeyDraft] = useState(settings.geminiApiKey ?? '');
-  const [showKeyBox, setShowKeyBox] = useState(!settings.geminiApiKey);
+  const hasCustomKey = Boolean(settings.geminiApiKey?.trim());
+  const hasProxy = Boolean(getGeminiProxyUrl());
+  const aiReady = isGeminiAvailable(settings.geminiApiKey);
+  const [showKeyBox, setShowKeyBox] = useState(!aiReady);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const hasKey = Boolean(settings.geminiApiKey?.trim());
 
   const handleAsk = async (promptText?: string) => {
     const q = (promptText ?? query).trim();
     if (!q || busy) return;
-    if (!settings.geminiApiKey?.trim()) {
+    if (!aiReady) {
       setShowKeyBox(true);
       setError('Add your free Google AI Studio Gemini key below (or switch to Smart log—it works offline!).');
       return;
@@ -76,8 +79,8 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
     setBusy(true);
     setError(null);
     try {
-      const result = hasKey
-        ? await parseCheckinWithGemini(settings.geminiApiKey!, raw, base)
+      const result = aiReady
+        ? await parseCheckinWithGemini(settings.geminiApiKey, raw, base)
         : parseNaturalCheckinOffline(raw, base);
       setParsedPreview(result);
     } finally {
@@ -102,7 +105,7 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
                 Ask Kuhu AI
               </h2>
               <p className="section-sub">
-                {hasKey ? 'Gemini 2.5 Flash · De-identified' : 'Offline smart parser ready'}
+                {aiReady ? 'Gemini 2.5 Flash · De-identified' : 'Offline smart parser ready'}
               </p>
             </div>
           </div>
@@ -142,14 +145,16 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
               onClick={() => setShowKeyBox((v) => !v)}
             >
               <KeyRound size={14} />
-              {hasKey ? 'Key saved' : 'Add Gemini key'}
+              {hasCustomKey ? 'Custom key' : hasProxy ? 'Built-in AI' : 'Add Gemini key'}
             </button>
           </div>
 
           {showKeyBox && (
             <div className="bridge-guide-box">
               <label className="field-label" htmlFor="gemini-key-inline">
-                Free Gemini API Key (Google AI Studio · stays on iPhone)
+                {hasProxy
+                  ? 'Built-in Kuhu Gemini AI is active · Optional custom key override'
+                  : 'Free Gemini API Key (Google AI Studio · stays on iPhone)'}
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input

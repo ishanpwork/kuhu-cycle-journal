@@ -11,6 +11,17 @@ import {
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+export const DEFAULT_GEMINI_PROXY_URL = '';
+
+export function getGeminiProxyUrl(): string {
+  const envUrl = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+    ?.VITE_GEMINI_PROXY_URL;
+  return (envUrl ?? DEFAULT_GEMINI_PROXY_URL).trim();
+}
+
+export function isGeminiAvailable(apiKey?: string): boolean {
+  return Boolean(apiKey?.trim() || getGeminiProxyUrl());
+}
 
 /**
  * Pure local natural-language check-in parser that works 100% offline with zero API calls.
@@ -154,13 +165,24 @@ function voiceInstruction(tone: CopyTone): string {
   return 'Be warm, bright, grounded, and concisely practical.';
 }
 
-async function callGemini(apiKey: string, body: Record<string, unknown>): Promise<string> {
-  const res = await fetch(GEMINI_ENDPOINT, {
+async function callGemini(apiKey: string | undefined, body: Record<string, unknown>): Promise<string> {
+  const trimmedKey = apiKey?.trim();
+  const proxyUrl = getGeminiProxyUrl();
+  if (!trimmedKey && !proxyUrl) {
+    throw new Error('No Gemini API key or proxy configured.');
+  }
+
+  const endpoint = trimmedKey ? GEMINI_ENDPOINT : proxyUrl;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (trimmedKey) {
+    headers['x-goog-api-key'] = trimmedKey;
+  }
+
+  const res = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey.trim(),
-    },
+    headers,
     body: JSON.stringify(body),
   });
 
@@ -168,7 +190,7 @@ async function callGemini(apiKey: string, body: Record<string, unknown>): Promis
     const errText = await res.text().catch(() => '');
     throw new Error(
       res.status === 400 || res.status === 401 || res.status === 403
-        ? 'Gemini rejected that API key—double check your Google AI Studio key.'
+        ? 'Gemini rejected the request credentials—check your API key or proxy origin.'
         : `Gemini request failed (${res.status})${errText ? `: ${errText.slice(0, 100)}` : ''}`
     );
   }
@@ -182,7 +204,7 @@ async function callGemini(apiKey: string, body: Record<string, unknown>): Promis
 }
 
 export async function askGeminiCoach(
-  apiKey: string,
+  apiKey: string | undefined,
   question: string,
   prediction: CyclePrediction,
   logs: DailyLog[],
@@ -210,8 +232,57 @@ export async function askGeminiCoach(
   });
 }
 
+const DAILY_TIP_CACHE_KEY = 'kuhu_daily_ai_tip_v1';
+
+export async function getDailyGeminiTip(
+  apiKey: string | undefined,
+  prediction: CyclePrediction,
+  logs: DailyLog[],
+  settings: UserSettings,
+  todayDateKey: string
+): Promise<string | null> {
+  if (!isGeminiAvailable(apiKey)) return null;
+  const cacheSig = `${todayDateKey}:${prediction.currentPhase ?? 'none'}:${prediction.currentCycleDay ?? 'x'}:${logs.length}:${settings.copyTone}`;
+
+  try {
+    const cachedRaw = localStorage.getItem(DAILY_TIP_CACHE_KEY);
+    if (cachedRaw) {
+      const cached = JSON.parse(cachedRaw) as { sig?: string; tip?: string };
+      if (cached.sig === cacheSig && cached.tip) {
+        return cached.tip;
+      }
+    }
+  } catch {
+    // ignore storage read issues
+  }
+
+  try {
+    const context = buildDeidentifiedCycleContext(prediction, logs, settings);
+    const tip = await callGemini(apiKey, {
+      system_instruction: {
+        parts: [
+          {
+            text: `You are Kuhu, a women's wellness companion. ${voiceInstruction(settings.copyTone)} Write ONE crisp insight tip (max 18 words, single sentence, no markdown or emojis) based on this de-identified cycle context.`,
+          },
+        ],
+      },
+      contents: [{ parts: [{ text: context }] }],
+    });
+    const clean = tip.replace(/\s+/g, ' ').replace(/^["']|["']$/g, '').trim();
+    if (!clean) return null;
+    try {
+      localStorage.setItem(DAILY_TIP_CACHE_KEY, JSON.stringify({ sig: cacheSig, tip: clean }));
+    } catch {
+      // ignore storage write issues
+    }
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
 export async function parseCheckinWithGemini(
-  apiKey: string,
+  apiKey: string | undefined,
   text: string,
   base: DailyLog
 ): Promise<DailyLog> {

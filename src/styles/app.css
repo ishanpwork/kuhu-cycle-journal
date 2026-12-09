@@ -522,14 +522,91 @@ textarea:focus-visible {
   font-size: 0.82rem;
 }
 
-/* Week strip */
+/* Week strip (scrollable home calendar ribbon) */
+@property --week-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --week-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.week-strip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 6px;
+}
+
+.week-strip-month {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.week-today-btn {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-paper);
+  color: var(--ink-secondary);
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.week-today-btn.highlight {
+  background: var(--accent-menstrual-soft);
+  border-color: var(--accent-menstrual);
+  color: var(--accent-menstrual);
+}
+
 .week-strip {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 1.5rem;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+  --fade-size: 1.5rem;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--week-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--week-fade-end) 100% no-repeat no-clip;
+  animation: week-reveal-fade-start linear both, week-hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+.week-strip::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes week-reveal-fade-start {
+  to {
+    --week-fade-start: var(--fade-size);
+  }
+}
+
+@keyframes week-hide-fade-end {
+  from {
+    --week-fade-end: var(--fade-size);
+  }
 }
 
 .week-day-btn {
+  flex: 0 0 calc((100% - 36px) / 7);
+  min-width: 46px;
+  scroll-snap-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -539,6 +616,10 @@ textarea:focus-visible {
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
+}
+
+.week-day-btn.is-today:not(.selected) .wk-num {
+  box-shadow: inset 0 0 0 1.5px var(--ink-primary);
 }
 
 .week-day-btn.selected {
@@ -1501,10 +1582,120 @@ textarea:focus-visible {
   color: var(--ink-on-celestial);
 }
 
+/* Running Insight Tip Ticker */
+.insight-ticker-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 6px 18px rgba(54, 25, 36, 0.04);
+  min-height: 40px;
+}
+
+.insight-ticker-link {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.insight-ticker-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-menstrual-soft);
+  color: var(--accent-menstrual);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.insight-ticker-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), transparent);
+}
+
+.insight-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  white-space: nowrap;
+}
+
+.insight-ticker-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 28px;
+  padding-right: 28px;
+}
+
+.insight-ticker-item {
+  font-size: 0.82rem;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+.insight-ticker-tag {
+  color: var(--accent-menstrual);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .insight-ticker-track.running {
+    animation: kuhu-ticker-scroll 34s linear infinite;
+  }
+}
+
+.insight-ticker-track.paused {
+  animation-play-state: paused;
+}
+
+@keyframes kuhu-ticker-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.insight-ticker-pause {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-paper);
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
     animation: none !important;
+  }
+  .insight-ticker-viewport {
+    mask-image: none;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User } from 'lucide-react';
 import { CalendarView } from './components/CalendarView';
 import { CycleRangePicker } from './components/CycleRangePicker';
@@ -10,10 +10,22 @@ import { MascotCompanion } from './components/MascotCompanion';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { PinLockScreen } from './components/PinLockScreen';
 import { ProfileView } from './components/ProfileView';
+import { RunningInsightTip } from './components/RunningInsightTip';
 import { PhaseIcon, SymptomIcon } from './components/SymbolIcons';
 import { parseIncomingShortcutUrl } from './lib/appleHealthBridge';
-import { getBrandTitle, getDailyPepNote, getSaveToast } from './lib/copy';
-import { formatShortDate, getWeekStrip, parseDateKey, todayKey } from './lib/dates';
+import {
+  buildInsightTickerItems,
+  getBrandTitle,
+  getDailyPepNote,
+  getSaveToast,
+} from './lib/copy';
+import {
+  formatShortDate,
+  getScrollableCalendarStrip,
+  parseDateKey,
+  todayKey,
+} from './lib/dates';
+import { getDailyGeminiTip, isGeminiAvailable } from './lib/geminiAi';
 import { buildDaySummary, computePrediction, isPeriodFlow } from './lib/predictions';
 import {
   buildDemoLogs,
@@ -51,7 +63,11 @@ export const App: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [rangePromptMin, setRangePromptMin] = useState<number>(26);
   const [rangePromptMax, setRangePromptMax] = useState<number>(30);
+  const [aiDailyTip, setAiDailyTip] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const weekStripRef = useRef<HTMLDivElement>(null);
+  const todayDayBtnRef = useRef<HTMLButtonElement>(null);
+  const hasCenteredStripRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme || 'rose_cream');
@@ -155,7 +171,46 @@ export const App: React.FC = () => {
   const logMap = useMemo(() => new Map(logs.map((l) => [l.date, l])), [logs]);
   const prediction = useMemo(() => computePrediction(logs, settings), [logs, settings]);
   const today = todayKey();
-  const weekDays = useMemo(() => getWeekStrip(today), [today]);
+  const scrollableDays = useMemo(() => getScrollableCalendarStrip(today, 45, 45), [today]);
+
+  const scrollTodayIntoView = (smooth: boolean) => {
+    const btn = todayDayBtnRef.current;
+    if (!btn || typeof btn.scrollIntoView !== 'function') return;
+    btn.scrollIntoView({
+      behavior: smooth ? 'smooth' : 'auto',
+      inline: 'center',
+      block: 'nearest',
+    });
+  };
+
+  useEffect(() => {
+    if (loading || showOnboarding || isLockedScreen || tab !== 'today') return;
+    const smooth = hasCenteredStripRef.current;
+    const raf = window.requestAnimationFrame(() => {
+      scrollTodayIntoView(smooth);
+      hasCenteredStripRef.current = true;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [loading, showOnboarding, isLockedScreen, tab]);
+
+  useEffect(() => {
+    if (loading || showOnboarding || !isGeminiAvailable(settings.geminiApiKey)) return;
+    let active = true;
+    getDailyGeminiTip(settings.geminiApiKey, prediction, logs, settings, today).then((tip) => {
+      if (active && tip) setAiDailyTip(tip);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    loading,
+    showOnboarding,
+    settings,
+    prediction.currentPhase,
+    prediction.currentCycleDay,
+    logs,
+    today,
+  ]);
 
   const handleSaveLog = async (nextLog: DailyLog, silentToast = false) => {
     if (isLogEmpty(nextLog)) {
@@ -316,6 +371,21 @@ export const App: React.FC = () => {
     settings.customNote,
     settings.copyTone
   );
+  const insightTickerItems = useMemo(
+    () =>
+      buildInsightTickerItems(
+        prediction,
+        logs,
+        todaySummary.log,
+        settings.copyTone,
+        aiDailyTip
+      ),
+    [prediction, logs, todaySummary.log, settings.copyTone, aiDailyTip]
+  );
+  const selectedMonthLabel = parseDateKey(selectedWeekDay).toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
   const formattedToday = parseDateKey(today).toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'short',
@@ -348,6 +418,12 @@ export const App: React.FC = () => {
       <main className="main-content">
         {tab === 'today' && (
           <>
+            {/* Running Personalized Cycle Insight & Gemini Tip Strip */}
+            <RunningInsightTip
+              items={insightTickerItems}
+              onOpenAi={() => setShowAiModal(true)}
+            />
+
             {/* Editorial Liquid Silk Horizon Hero */}
             <CycleRing
               prediction={prediction}
@@ -360,17 +436,43 @@ export const App: React.FC = () => {
               onOpenLogToday={() => setEditingDate(today)}
             />
 
-            {/* Hairline Underlined 7-Day Week Strip (Zero Boxes) */}
-            <section className="editorial-week-band" aria-label="This week">
-              <div className="week-strip">
-                {weekDays.map((dKey) => {
+            {/* Hairline Underlined Scrollable 90-Day Calendar Ribbon */}
+            <section className="editorial-week-band" aria-label="Scrollable home calendar">
+              <div className="week-strip-header">
+                <span className="week-strip-month">
+                  {selectedMonthLabel}
+                  {selectedWeekDay !== today ? ` · ${formatShortDate(selectedWeekDay)}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className={`week-today-btn ${selectedWeekDay !== today ? 'highlight' : ''}`}
+                  onClick={() => {
+                    setSelectedWeekDay(today);
+                    scrollTodayIntoView(true);
+                  }}
+                >
+                  Today
+                </button>
+              </div>
+              <div
+                ref={weekStripRef}
+                className="week-strip"
+                role="region"
+                aria-label="Scrollable daily strip"
+              >
+                {scrollableDays.map((dKey) => {
                   const dt = parseDateKey(dKey);
                   const weekdayShort = dt.toLocaleDateString(undefined, { weekday: 'narrow' });
                   const dayNum = dt.getDate();
+                  const monthTag =
+                    dayNum === 1
+                      ? dt.toLocaleDateString(undefined, { month: 'short' })
+                      : null;
                   const s = buildDaySummary(dKey, logMap, prediction);
 
                   const cls = ['week-day-btn'];
                   if (dKey === selectedWeekDay) cls.push('selected');
+                  if (dKey === today) cls.push('is-today');
                   if (s.isLoggedPeriod) cls.push('period');
                   else if (s.isOvulation) cls.push('ovulation');
                   else if (s.isPredictedPeriod) cls.push('predicted');
@@ -379,11 +481,13 @@ export const App: React.FC = () => {
                   return (
                     <button
                       key={dKey}
+                      ref={dKey === today ? todayDayBtnRef : undefined}
                       type="button"
                       className={cls.join(' ')}
                       onClick={() => setSelectedWeekDay(dKey)}
+                      aria-label={formatShortDate(dKey)}
                     >
-                      <span className="wk-label">{weekdayShort}</span>
+                      <span className="wk-label">{monthTag ?? weekdayShort}</span>
                       <span className="wk-num">{dayNum}</span>
                       <span className="dot-row">{s.hasLog && <span className="mini-dot" />}</span>
                     </button>

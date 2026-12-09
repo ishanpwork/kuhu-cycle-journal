@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateRangeNoYear } from './dates';
+import { formatDateRangeNoYear, getScrollableCalendarStrip } from './dates';
+import { buildInsightTickerItems } from './copy';
 import {
   buildScriptableWidgetCode,
   buildShortcutPushUrl,
   parseIncomingShortcutUrl,
 } from './appleHealthBridge';
-import { buildDeidentifiedCycleContext, parseNaturalCheckinOffline } from './geminiAi';
+import {
+  buildDeidentifiedCycleContext,
+  isGeminiAvailable,
+  parseNaturalCheckinOffline,
+} from './geminiAi';
 import { parseFloOrBackupText } from './floImport';
 import { buildDaySummary, computePrediction } from './predictions';
 import {
@@ -392,5 +397,30 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     const crossMonth = formatDateRangeNoYear('2026-12-27', '2027-01-02');
     expect(crossMonth).not.toContain('2026');
     expect(crossMonth).not.toContain('2027');
+  });
+
+  it('builds a 91-day scrollable home calendar strip centered on today and generates running insight items', () => {
+    const days = getScrollableCalendarStrip('2026-12-09', 45, 45);
+    expect(days).toHaveLength(91);
+    expect(days[0]).toBe('2026-10-25');
+    expect(days[45]).toBe('2026-12-09');
+    expect(days[90]).toBe('2027-01-23');
+
+    const logs = [
+      { ...createEmptyLog('2026-12-01'), flow: 'medium' as const, symptoms: ['Cramps'], sleepHours: 5.5 },
+      { ...createEmptyLog('2026-12-02'), flow: 'light' as const, symptoms: ['Cramps'], sleepHours: 6.0 },
+    ];
+    const pred = computePrediction(logs, DEFAULT_SETTINGS, '2026-12-09');
+    const items = buildInsightTickerItems(
+      pred,
+      logs,
+      logs[1],
+      'warm_cheeky',
+      'Magnesium & warm ginger tea ease today smoothly.'
+    );
+    expect(items[0].tag).toBe('Kuhu AI');
+    expect(items.some((i) => i.id === 'sleep-tip')).toBe(true);
+    expect(isGeminiAvailable(undefined)).toBe(false);
+    expect(isGeminiAvailable('AIza-test')).toBe(true);
   });
 });
