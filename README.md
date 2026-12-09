@@ -13,7 +13,8 @@ All logs live **100% locally on your device** in `IndexedDB` — zero accounts r
   - 4 built-in WCAG 2.1 AA themes (*Editorial Blush Luxe*, *Lavender & Celestial*, *Sunny Peach & Butter*, *Minimalist Chic*).
   - 3 copy voices (*Warm & cheeky*, *Sweet & cozy*, *Sassy & funny*) + optional discreet naming (*Bloom*).
 - **Dual-Range Cycle & Ovulation Engine:**
-  - Set your cycle **lower & upper limits** (`18–60d`) via a dual-handle selector.
+  - Set your cycle **lower & upper limits** (`18–60d`) via a dual-handle selector—1-tap editable anytime from **Home**, **Insights**, or **Profile**.
+  - Scrollable **91-day Home calendar strip** (`-45` to `+45` days) + **Running Insight & Tip strip** with cycle patterns, BBT/sleep tips, Pause/Play control, and optional daily Gemini insight.
   - Weighted moving cycle prediction + 3-over-6 Basal Body Temperature (BBT) shift detection + positive LH surge detection + irregular rhythm awareness + pregnancy week countdown.
 - **Import Your Existing History Without Losing Data:**
   - Imports **Flo JSON** exports (`cycles`, `point_events`, `notes`), **CSV**, **Apple Health `export.xml`** (Flow, BBT, Apple Watch Sleeping Wrist Temperature, LH, cervical mucus), and native Kuhu backups.
@@ -21,9 +22,9 @@ All logs live **100% locally on your device** in `IndexedDB` — zero accounts r
 - **Optional Privacy & Backups:**
   - Optional 4-digit **Secret PIN Lock** (salted SHA-256 via Web Crypto).
   - **1-Tap Native iPhone Backup** (`iOS Share Sheet → Save to Files / iCloud Drive`) + calm 7-day weekly backup nudge.
-- **Optional Kuhu AI (BYOK Gemini 2.5 Flash + Offline Chat-to-Log):**
+- **Optional Kuhu AI (BYOK Gemini 2.5 Flash or Self-Hosted Worker Proxy + Offline Chat-to-Log):**
   - Natural-language check-in extraction works **100% offline** with no API key (`"mild cramps, slept 7.5h, temp 36.68"`).
-  - Optionally add a free Google AI Studio key for de-identified cycle Q&A (keys are stored only in local `IndexedDB` and automatically stripped from exported backups).
+  - Optionally add a free Google AI Studio key in **Profile** (keys stay strictly in local `IndexedDB` and are stripped from exported backups), or deploy [`worker/src/index.ts`](worker/src/index.ts) to Cloudflare Workers with `wrangler secret put GEMINI_API_KEY` and set `VITE_GEMINI_PROXY_URL` so your key stays server-side.
 - **Apple Watch & iPhone Widget Bridges:**
   - Exports `.ics` (with optional discreet labels like `"Red Moon"` / `"Peak Bloom"`) for Apple Calendar & Watch face complications.
   - Generates a copy-paste **Scriptable** iPhone Home/Lock Screen widget script.
