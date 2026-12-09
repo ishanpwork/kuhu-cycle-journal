@@ -173,6 +173,16 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
+.hero-symbol-chip.editable {
+  cursor: pointer;
+  color: var(--ink-primary);
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.hero-symbol-chip.editable:active {
+  transform: scale(0.97);
+}
+
 .editorial-ovulation-note {
   margin: 8px 0 0;
   font-size: 0.84rem;

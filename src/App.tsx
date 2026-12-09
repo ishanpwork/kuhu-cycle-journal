@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User } from 'lucide-react';
+import { BarChart3, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User, X } from 'lucide-react';
 import { CalendarView } from './components/CalendarView';
 import { CycleRangePicker } from './components/CycleRangePicker';
 import { CycleRing } from './components/CycleRing';
@@ -61,6 +61,7 @@ export const App: React.FC = () => {
   const [editingDate, setEditingDate] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showRangeEditor, setShowRangeEditor] = useState(false);
   const [rangePromptMin, setRangePromptMin] = useState<number>(26);
   const [rangePromptMax, setRangePromptMax] = useState<number>(30);
   const [aiDailyTip, setAiDailyTip] = useState<string | null>(null);
@@ -357,6 +358,19 @@ export const App: React.FC = () => {
     await handleUpdateSettings({ ...settings, backupSnoozedUntil: threeDaysLater });
   };
 
+  const openRangeEditor = () => {
+    setRangePromptMin(settings.cycleLengthMin ?? Math.max(18, settings.defaultCycleLength - 2));
+    setRangePromptMax(settings.cycleLengthMax ?? Math.min(60, settings.defaultCycleLength + 2));
+    setShowRangeEditor(true);
+  };
+
+  const rangeChipLabel =
+    settings.cycleLengthMin &&
+    settings.cycleLengthMax &&
+    settings.cycleLengthMax > settings.cycleLengthMin
+      ? `${settings.cycleLengthMin}–${settings.cycleLengthMax}d`
+      : `${settings.defaultCycleLength}d`;
+
   const todaySummary = buildDaySummary(today, logMap, prediction);
   const selectedDaySummary = buildDaySummary(selectedWeekDay, logMap, prediction);
   const showWeeklyBackupNudge = needsWeeklyBackup(
@@ -434,6 +448,7 @@ export const App: React.FC = () => {
               isTodayLoggedPeriod={todaySummary.isLoggedPeriod}
               onTogglePeriodToday={() => handleTogglePeriodForDate(today)}
               onOpenLogToday={() => setEditingDate(today)}
+              onEditRange={openRangeEditor}
             />
 
             {/* Hairline Underlined Scrollable 90-Day Calendar Ribbon */}
@@ -616,6 +631,8 @@ export const App: React.FC = () => {
             logs={logs}
             prediction={prediction}
             discreetCalendar={settings.discreetCalendar}
+            rangeLabel={settings.goal !== 'track_pregnancy' ? rangeChipLabel : undefined}
+            onEditRange={settings.goal !== 'track_pregnancy' ? openRangeEditor : undefined}
           />
         )}
 
@@ -709,16 +726,17 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Prompt existing/older users who haven't set a cycle min-max range yet */}
-      {settings.onboardingCompleted &&
-        !settings.cycleLengthRangeConfigured &&
-        !showOnboarding &&
-        settings.goal !== 'track_pregnancy' && (
+      {/* Edit or initialize cycle length range anytime (or prompt older users) */}
+      {(showRangeEditor ||
+        (settings.onboardingCompleted &&
+          !settings.cycleLengthRangeConfigured &&
+          !showOnboarding &&
+          settings.goal !== 'track_pregnancy')) && (
           <div
             className="sheet-backdrop"
             role="dialog"
             aria-modal="true"
-            aria-label="Set your cycle length range"
+            aria-label="Edit your cycle length range"
           >
             <div className="sheet-panel">
               <div className="sheet-header">
@@ -726,11 +744,21 @@ export const App: React.FC = () => {
                   <MascotCompanion phase={prediction.currentPhase} size={40} mood="calm" />
                   <div>
                     <h2 className="section-heading" style={{ margin: 0 }}>
-                      Set your cycle range
+                      {showRangeEditor ? 'Edit cycle range' : 'Set your cycle range'}
                     </h2>
                     <p className="section-sub">Pick your shortest &amp; longest cycle days</p>
                   </div>
                 </div>
+                {showRangeEditor && (
+                  <button
+                    type="button"
+                    className="cal-nav-btn"
+                    aria-label="Close cycle range editor"
+                    onClick={() => setShowRangeEditor(false)}
+                  >
+                    <X size={18} />
+                  </button>
+                )}
               </div>
               <div className="sheet-body">
                 <CycleRangePicker
@@ -747,15 +775,19 @@ export const App: React.FC = () => {
                     type="button"
                     className="btn-secondary"
                     onClick={() => {
-                      void handleUpdateSettings({
-                        ...settings,
-                        cycleLengthMin: settings.defaultCycleLength,
-                        cycleLengthMax: settings.defaultCycleLength,
-                        cycleLengthRangeConfigured: true,
-                      });
+                      if (showRangeEditor) {
+                        setShowRangeEditor(false);
+                      } else {
+                        void handleUpdateSettings({
+                          ...settings,
+                          cycleLengthMin: settings.defaultCycleLength,
+                          cycleLengthMax: settings.defaultCycleLength,
+                          cycleLengthRangeConfigured: true,
+                        });
+                      }
                     }}
                   >
-                    Keep {settings.defaultCycleLength}d exact
+                    {showRangeEditor ? 'Cancel' : `Keep ${settings.defaultCycleLength}d exact`}
                   </button>
                   <button
                     type="button"
@@ -768,7 +800,12 @@ export const App: React.FC = () => {
                         defaultCycleLength: Math.round((rangePromptMin + rangePromptMax) / 2),
                         cycleLengthRangeConfigured: true,
                       });
-                      showToast(`Saved ${rangePromptMin}–${rangePromptMax}d cycle range.`);
+                      setShowRangeEditor(false);
+                      showToast(
+                        rangePromptMin === rangePromptMax
+                          ? `Saved ${rangePromptMin}d cycle length.`
+                          : `Saved ${rangePromptMin}–${rangePromptMax}d cycle range.`
+                      );
                     }}
                   >
                     Save range

@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Clock,
   HeartPulse,
+  Pencil,
   Printer,
   Thermometer,
 } from 'lucide-react';
@@ -19,12 +20,16 @@ interface InsightsViewProps {
   logs: DailyLog[];
   prediction: CyclePrediction;
   discreetCalendar?: boolean;
+  rangeLabel?: string;
+  onEditRange?: () => void;
 }
 
 export const InsightsView: React.FC<InsightsViewProps> = ({
   logs,
   prediction,
   discreetCalendar = false,
+  rangeLabel,
+  onEditRange,
 }) => {
   const cycles = extractCycles(logs).slice(-6);
   const [showAllChapters, setShowAllChapters] = useState(false);
@@ -65,11 +70,24 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
       <section className="surface-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <Activity size={18} aria-hidden="true" />
-          <h2 className="section-heading" style={{ margin: 0 }}>
-            Rhythm
-          </h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Activity size={18} aria-hidden="true" />
+            <h2 className="section-heading" style={{ margin: 0 }}>
+              Rhythm
+            </h2>
+          </div>
+          {onEditRange && (
+            <button
+              type="button"
+              className="chip"
+              style={{ minHeight: 30, padding: '4px 10px', fontSize: '0.78rem' }}
+              onClick={onEditRange}
+            >
+              <Pencil size={12} aria-hidden="true" />
+              {rangeLabel ? `Range ${rangeLabel}` : 'Edit range'}
+            </button>
+          )}
         </div>
 
         <div className="stats-grid">

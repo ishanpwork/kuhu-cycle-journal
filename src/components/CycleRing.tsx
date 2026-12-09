@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarDays, Droplets, Hourglass, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, Droplets, Hourglass, Pencil, SlidersHorizontal } from 'lucide-react';
 import type { CyclePrediction, UserGoal } from '../types/cycle';
 import { GOAL_LABELS } from '../types/cycle';
 import { formatDateRangeNoYear, formatShortDate } from '../lib/dates';
@@ -14,6 +14,7 @@ interface CycleRingProps {
   isTodayLoggedPeriod: boolean;
   onTogglePeriodToday: () => void;
   onOpenLogToday: () => void;
+  onEditRange?: () => void;
 }
 
 const PHASE_NAMES: Record<string, string> = {
@@ -84,6 +85,7 @@ export const CycleRing: React.FC<CycleRingProps> = ({
   isTodayLoggedPeriod,
   onTogglePeriodToday,
   onOpenLogToday,
+  onEditRange,
 }) => {
   const rawName = displayName.trim();
   const hasPersonalName = Boolean(rawName && rawName !== 'Friend');
@@ -181,10 +183,25 @@ export const CycleRing: React.FC<CycleRingProps> = ({
             <CalendarDays size={14} aria-hidden="true" />
             {windowChipLabel}
           </span>
-          <span className="hero-symbol-chip">
-            <Hourglass size={14} aria-hidden="true" />
-            {rangeLabel}
-          </span>
+          {goal !== 'track_pregnancy' && (
+            onEditRange ? (
+              <button
+                type="button"
+                className="hero-symbol-chip editable"
+                onClick={onEditRange}
+                aria-label={`Edit cycle range (${rangeLabel})`}
+              >
+                <Hourglass size={14} aria-hidden="true" />
+                <span>{rangeLabel}</span>
+                <Pencil size={11} aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="hero-symbol-chip">
+                <Hourglass size={14} aria-hidden="true" />
+                {rangeLabel}
+              </span>
+            )
+          )}
         </div>
 
         {goal === 'get_pregnant' && prediction.ovulationDate && (
