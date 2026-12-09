@@ -587,14 +587,19 @@ textarea:focus-visible {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   padding: 2px 2px 4px;
-  --fade-size: 1.5rem;
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to right, black, transparent) 0 0 / var(--week-fade-start) 100% no-repeat no-clip,
-    linear-gradient(to right, transparent, black) 100% 0 / var(--week-fade-end) 100% no-repeat no-clip;
-  animation: week-reveal-fade-start linear both, week-hide-fade-end linear both;
-  animation-timeline: scroll(self inline);
-  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+@supports (animation-timeline: scroll()) {
+  .week-strip {
+    --fade-size: 1.5rem;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--week-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--week-fade-end) 100% no-repeat no-clip;
+    animation: week-reveal-fade-start linear both, week-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
 }
 
 .week-strip::-webkit-scrollbar {

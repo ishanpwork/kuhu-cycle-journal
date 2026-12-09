@@ -173,6 +173,19 @@ export const App: React.FC = () => {
   const prediction = useMemo(() => computePrediction(logs, settings), [logs, settings]);
   const today = todayKey();
   const scrollableDays = useMemo(() => getScrollableCalendarStrip(today, 45, 45), [today]);
+  const todaySummary = buildDaySummary(today, logMap, prediction);
+  const selectedDaySummary = buildDaySummary(selectedWeekDay, logMap, prediction);
+  const insightTickerItems = useMemo(
+    () =>
+      buildInsightTickerItems(
+        prediction,
+        logs,
+        todaySummary.log,
+        settings.copyTone,
+        aiDailyTip
+      ),
+    [prediction, logs, todaySummary.log, settings.copyTone, aiDailyTip]
+  );
 
   const scrollTodayIntoView = (smooth: boolean) => {
     const btn = todayDayBtnRef.current;
@@ -371,8 +384,6 @@ export const App: React.FC = () => {
       ? `${settings.cycleLengthMin}–${settings.cycleLengthMax}d`
       : `${settings.defaultCycleLength}d`;
 
-  const todaySummary = buildDaySummary(today, logMap, prediction);
-  const selectedDaySummary = buildDaySummary(selectedWeekDay, logMap, prediction);
   const showWeeklyBackupNudge = needsWeeklyBackup(
     logs.length,
     settings.lastBackupAt,
@@ -384,17 +395,6 @@ export const App: React.FC = () => {
     settings.displayName,
     settings.customNote,
     settings.copyTone
-  );
-  const insightTickerItems = useMemo(
-    () =>
-      buildInsightTickerItems(
-        prediction,
-        logs,
-        todaySummary.log,
-        settings.copyTone,
-        aiDailyTip
-      ),
-    [prediction, logs, todaySummary.log, settings.copyTone, aiDailyTip]
   );
   const selectedMonthLabel = parseDateKey(selectedWeekDay).toLocaleDateString(undefined, {
     month: 'long',

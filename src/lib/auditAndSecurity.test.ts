@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { formatDateRangeNoYear, getScrollableCalendarStrip } from './dates';
 import { buildInsightTickerItems } from './copy';
+import { App } from '../App';
+import { CycleRing } from '../components/CycleRing';
+import { RunningInsightTip } from '../components/RunningInsightTip';
 import {
   buildScriptableWidgetCode,
   buildShortcutPushUrl,
@@ -422,5 +427,44 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     expect(items.some((i) => i.id === 'sleep-tip')).toBe(true);
     expect(isGeminiAvailable(undefined)).toBe(false);
     expect(isGeminiAvailable('AIza-test')).toBe(true);
+  });
+
+  it('keeps all App.tsx React hooks strictly before any early return and SSR-renders without throwing', async () => {
+    const fsMod = (await import(/* @vite-ignore */ 'node:' + 'fs')) as {
+      readFileSync: (path: URL, encoding: 'utf8') => string;
+    };
+    const appSource = fsMod.readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+    const firstReturnIdx = appSource.indexOf('if (loading)');
+    expect(firstReturnIdx).toBeGreaterThan(0);
+    const afterFirstReturn = appSource.slice(firstReturnIdx);
+    expect(afterFirstReturn).not.toMatch(/\buse(State|Effect|Memo|Ref|Callback)\s*\(/);
+
+    const appHtml = renderToStaticMarkup(React.createElement(App));
+    expect(appHtml).toContain('Opening');
+
+    const logs = [{ ...createEmptyLog('2026-12-01'), flow: 'medium' as const }];
+    const pred = computePrediction(logs, DEFAULT_SETTINGS, '2026-12-09');
+    const tickerHtml = renderToStaticMarkup(
+      React.createElement(RunningInsightTip, {
+        items: buildInsightTickerItems(pred, logs, undefined, 'warm_cheeky', 'Hydrate well.'),
+        onOpenAi: () => {},
+      })
+    );
+    expect(tickerHtml).toContain('Hydrate well.');
+
+    const ringHtml = renderToStaticMarkup(
+      React.createElement(CycleRing, {
+        prediction: pred,
+        goal: 'track_cycle',
+        displayName: 'Friend',
+        cycleMin: 26,
+        cycleMax: 30,
+        isTodayLoggedPeriod: false,
+        onTogglePeriodToday: () => {},
+        onOpenLogToday: () => {},
+        onEditRange: () => {},
+      })
+    );
+    expect(ringHtml).toContain('26–30d');
   });
 });
