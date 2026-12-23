@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kuhu-pwa-v11';
+const CACHE_NAME = 'kuhu-pwa-v12';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -52,6 +52,19 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
+export function normalizeDailyLog(log: DailyLog): DailyLog {
+  const { waterGlasses, ...rest } = log;
+  const waterLitres =
+    rest.waterLitres ??
+    (typeof waterGlasses === 'number' && waterGlasses > 0
+      ? Number((waterGlasses * 0.25).toFixed(2))
+      : undefined);
+  return {
+    ...rest,
+    ...(waterLitres !== undefined ? { waterLitres } : {}),
+  };
+}
+
 export async function loadAllLogs(): Promise<DailyLog[]> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
@@ -59,7 +72,7 @@ export async function loadAllLogs(): Promise<DailyLog[]> {
     const store = tx.objectStore(STORE_LOGS);
     const req = store.getAll();
     req.onsuccess = () => {
-      const rows = (req.result as DailyLog[]) ?? [];
+      const rows = ((req.result as DailyLog[]) ?? []).map(normalizeDailyLog);
       rows.sort((a, b) => a.date.localeCompare(b.date));
       resolve(rows);
     };
@@ -149,10 +162,11 @@ export function mergeImportedBackup(
   const mergedMap = new Map<string, DailyLog>();
 
   for (const oldLog of incoming.logs) {
-    mergedMap.set(oldLog.date, oldLog);
+    mergedMap.set(oldLog.date, normalizeDailyLog(oldLog));
   }
 
-  for (const existing of currentLogs) {
+  for (const rawExisting of currentLogs) {
+    const existing = normalizeDailyLog(rawExisting);
     const imported = mergedMap.get(existing.date);
     if (!imported) {
       mergedMap.set(existing.date, existing);
@@ -164,6 +178,12 @@ export function mergeImportedBackup(
       flow: existing.flow !== 'none' ? existing.flow : imported.flow,
       symptoms: Array.from(new Set([...imported.symptoms, ...existing.symptoms])),
       moods: Array.from(new Set([...imported.moods, ...existing.moods])),
+      triggers: Array.from(
+        new Set([...(imported.triggers ?? []), ...(existing.triggers ?? [])])
+      ),
+      activities: Array.from(
+        new Set([...(imported.activities ?? []), ...(existing.activities ?? [])])
+      ),
       discharge: existing.discharge !== 'none' ? existing.discharge : imported.discharge,
       ovulationTest:
         existing.ovulationTest !== 'none' ? existing.ovulationTest : imported.ovulationTest,
@@ -172,12 +192,21 @@ export function mergeImportedBackup(
       sex: existing.sex !== 'none' ? existing.sex : imported.sex,
       bbtCelsius: existing.bbtCelsius ?? imported.bbtCelsius,
       weightKg: existing.weightKg ?? imported.weightKg,
-      waterGlasses: existing.waterGlasses ?? imported.waterGlasses,
+      waterLitres: existing.waterLitres ?? imported.waterLitres,
       sleepHours: existing.sleepHours ?? imported.sleepHours,
       pillTaken: existing.pillTaken ?? imported.pillTaken,
+      careActions: Array.from(
+        new Set([...(imported.careActions ?? []), ...(existing.careActions ?? [])])
+      ),
+      careUpdatedBy: existing.careUpdatedBy ?? imported.careUpdatedBy,
       notes: existing.notes.trim() || imported.notes,
     });
   }
+
+  const mergeLists = (a?: string[], b?: string[]): string[] | undefined => {
+    const combined = Array.from(new Set([...(a ?? []), ...(b ?? [])]));
+    return combined.length > 0 ? combined : undefined;
+  };
 
   return {
     version: 1,
@@ -186,6 +215,18 @@ export function mergeImportedBackup(
       ...DEFAULT_SETTINGS,
       ...incoming.settings,
       ...currentSettings,
+      birthDate: currentSettings.birthDate ?? incoming.settings.birthDate,
+      heightCm: currentSettings.heightCm ?? incoming.settings.heightCm,
+      weightGoalKg: currentSettings.weightGoalKg ?? incoming.settings.weightGoalKg,
+      sleepGoalHours: currentSettings.sleepGoalHours ?? incoming.settings.sleepGoalHours,
+      healthProfile: incoming.settings.healthProfile ?? currentSettings.healthProfile,
+      customSymptoms: mergeLists(incoming.settings.customSymptoms, currentSettings.customSymptoms),
+      customMoods: mergeLists(incoming.settings.customMoods, currentSettings.customMoods),
+      customTriggers: mergeLists(incoming.settings.customTriggers, currentSettings.customTriggers),
+      customActivities: mergeLists(
+        incoming.settings.customActivities,
+        currentSettings.customActivities
+      ),
       onboardingCompleted: true,
     },
     logs: Array.from(mergedMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
@@ -212,15 +253,19 @@ export function isLogEmpty(log: DailyLog): boolean {
     log.flow === 'none' &&
     log.symptoms.length === 0 &&
     log.moods.length === 0 &&
+    !(log.triggers && log.triggers.length > 0) &&
+    !(log.activities && log.activities.length > 0) &&
     log.discharge === 'none' &&
     log.ovulationTest === 'none' &&
     log.pregnancyTest === 'none' &&
     log.sex === 'none' &&
     log.bbtCelsius === undefined &&
     log.weightKg === undefined &&
+    log.waterLitres === undefined &&
     log.waterGlasses === undefined &&
     log.sleepHours === undefined &&
     !log.pillTaken &&
+    !(log.careActions && log.careActions.length > 0) &&
     log.notes.trim() === ''
   );
 }

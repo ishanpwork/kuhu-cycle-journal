@@ -3,6 +3,8 @@ export type UserGoal = 'track_cycle' | 'get_pregnant' | 'track_pregnancy' | 'per
 export type ThemeId = 'celestial' | 'rose_cream' | 'peach_butter' | 'minimal_chic';
 export type CopyTone = 'warm_cheeky' | 'sweet_cozy' | 'sassy_funny';
 export type BrandMode = 'personal' | 'discreet' | 'classic';
+export type CareRole = 'partner' | 'mom' | 'sister' | 'friend' | 'other';
+export type CareCircleStatus = 'active' | 'paused';
 
 export type FlowIntensity = 'none' | 'spotting' | 'light' | 'medium' | 'heavy' | 'clots';
 
@@ -21,22 +23,53 @@ export type SexLogType = 'none' | 'protected' | 'unprotected' | 'high_drive' | '
 
 export type CyclePhase = 'menstrual' | 'follicular' | 'fertile' | 'ovulation' | 'luteal' | 'pregnancy';
 
+export interface HealthConditionMatch {
+  condition: string;
+  match: string;
+  isConfirmed: boolean;
+}
+
+export interface HealthProfileAssessment {
+  updatedAt?: string;
+  activeSigns: string[];
+  conditions: HealthConditionMatch[];
+}
+
 export interface DailyLog {
   date: string; // YYYY-MM-DD (local date key)
   flow: FlowIntensity;
   symptoms: string[];
   moods: string[];
+  triggers?: string[];
+  activities?: string[];
   discharge: DischargeType;
   ovulationTest: OvulationTestResult;
   pregnancyTest: PregnancyTestResult;
   sex: SexLogType;
   bbtCelsius?: number;
   weightKg?: number;
+  waterLitres?: number;
+  /** @deprecated Legacy backup field normalized into waterLitres on load/import */
   waterGlasses?: number;
   sleepHours?: number;
   pillTaken?: boolean;
+  careActions?: string[];
+  careUpdatedBy?: string;
   notes: string;
   updatedAt: string;
+}
+
+export interface CareCircleConfig {
+  circleId: string;
+  circleKey: string;
+  carerName: string;
+  role: CareRole;
+  status: CareCircleStatus;
+  createdAt: string;
+  updatedAt: string;
+  lastSyncedAt?: string;
+  lastCheckInAt?: string;
+  checkInSnoozedUntil?: string;
 }
 
 export interface CycleSpan {
@@ -69,6 +102,21 @@ export interface UserSettings {
   backupSnoozedUntil?: string; // ISO timestamp if user tapped Later
   onboardingCompleted: boolean;
   namePromptCompleted?: boolean;
+  careCircle?: CareCircleConfig;
+  careCirclePromptCompleted?: boolean;
+  careCircleGapSnoozedUntil?: string;
+  /** User-added custom symptom, mood, trigger, or activity labels */
+  customSymptoms?: string[];
+  customMoods?: string[];
+  customTriggers?: string[];
+  customActivities?: string[];
+  /** Personal profile & body goal baselines */
+  birthDate?: string; // YYYY-MM-DD
+  heightCm?: number;
+  weightGoalKg?: number;
+  sleepGoalHours?: number;
+  /** Symptom-checker background imported from Flo or user profile */
+  healthProfile?: HealthProfileAssessment;
 }
 
 export interface CyclePrediction {
@@ -116,14 +164,18 @@ export interface AppBackup {
 
 export const SYMPTOM_OPTIONS = [
   'Cramps',
-  'Bloating',
-  'Headache',
-  'Backache',
+  'Drawing pain',
+  'Abdominal pain',
   'Tender breasts',
+  'Bloating',
   'Fatigue',
   'Acne',
+  'Increased appetite',
   'Cravings',
+  'Headache',
+  'Backache',
   'Nausea',
+  'Feel good',
   'Hot flashes',
   'Night sweats',
   'Insomnia',
@@ -134,12 +186,36 @@ export const SYMPTOM_OPTIONS = [
 export const MOOD_OPTIONS = [
   'Calm',
   'Happy',
+  'Neutral',
   'Energetic',
-  'Anxious',
-  'Irritated',
-  'Sad',
+  'Swings',
   'Mood swings',
   'Low energy',
+  'Sad',
+  'Anxious',
+  'Panic',
+  'Irritated',
+  'Angry',
+  'Very self-critical',
+] as const;
+
+export const TRIGGER_OPTIONS = [
+  'Stress',
+  'Travel',
+  'Illness',
+  'Poor sleep',
+  'Alcohol',
+  'Medication',
+] as const;
+
+export const ACTIVITY_OPTIONS = [
+  'Walking',
+  'Yoga',
+  'Running',
+  'Strength',
+  'Cycling',
+  'Swimming',
+  'Rest',
 ] as const;
 
 export const GOAL_LABELS: Record<UserGoal, string> = {
@@ -148,3 +224,21 @@ export const GOAL_LABELS: Record<UserGoal, string> = {
   track_pregnancy: 'Track pregnancy',
   perimenopause: 'Perimenopause',
 };
+
+export const CARE_ROLE_LABELS: Record<CareRole, string> = {
+  partner: 'Partner',
+  mom: 'Mom',
+  sister: 'Sister',
+  friend: 'Best friend',
+  other: 'Trusted helper',
+};
+
+export const CARE_ACTION_OPTIONS = [
+  'Heating pad',
+  'Warm tea',
+  'Pain relief',
+  'Meals / snacks',
+  'Water & electrolytes',
+  'Quiet rest',
+  'Errands covered',
+] as const;

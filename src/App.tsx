@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, BotMessageSquare, Calendar as CalendarIcon, CloudDownload, Moon, Pencil, Plus, Sparkles, User, X } from 'lucide-react';
 import { CalendarView } from './components/CalendarView';
+import { CareCircleCheckInSheet } from './components/CareCircleCheckInSheet';
+import { CarerHelperView } from './components/CarerHelperView';
 import { CycleRangePicker } from './components/CycleRangePicker';
 import { CycleRing } from './components/CycleRing';
 import { DailyLogSheet } from './components/DailyLogSheet';
@@ -25,7 +27,25 @@ import {
   parseDateKey,
   todayKey,
 } from './lib/dates';
-import { getDailyGeminiTip, isGeminiAvailable } from './lib/geminiAi';
+import {
+  ackCareEventsOnRelay,
+  buildCareSnapshot,
+  CARE_BROADCAST_CHANNEL,
+  clearCarerSession,
+  drainLocalCareEvents,
+  evaluateCareCircleCheckIn,
+  loadCarerSession,
+  mergeCareEventIntoLog,
+  parseCareSyncBackUrl,
+  parseCareUrl,
+  pullCareEventsFromRelay,
+  pushCareSnapshotToRelay,
+  revokeCareCircleOnRelay,
+  saveCarerSession,
+  type CarerSession,
+  type CareSyncEvent,
+} from './lib/careCircle';
+import { getDailyGeminiTip, getGeminiProxyUrl, isGeminiAvailable } from './lib/geminiAi';
 import { buildDaySummary, computePrediction, isPeriodFlow } from './lib/predictions';
 import {
   buildDemoLogs,
@@ -67,9 +87,16 @@ export const App: React.FC = () => {
   const [namePromptDraft, setNamePromptDraft] = useState('');
   const [aiDailyTip, setAiDailyTip] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [carerSession, setCarerSession] = useState<CarerSession | null>(null);
+  const [careCheckInDismissed, setCareCheckInDismissed] = useState(false);
   const weekStripRef = useRef<HTMLDivElement>(null);
   const todayDayBtnRef = useRef<HTMLButtonElement>(null);
   const hasCenteredStripRef = useRef(false);
+  const logsRef = useRef<DailyLog[]>([]);
+
+  useEffect(() => {
+    logsRef.current = logs;
+  }, [logs]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme || 'rose_cream');
@@ -99,6 +126,28 @@ export const App: React.FC = () => {
   useEffect(() => {
     let active = true;
     (async () => {
+      const incomingCare =
+        typeof window !== 'undefined' ? await parseCareUrl(window.location.href) : null;
+      if (incomingCare) {
+        if (!active) return;
+        const existingSession = loadCarerSession();
+        const session: CarerSession = {
+          circleId: incomingCare.circleId,
+          circleKey: incomingCare.circleKey,
+          snapshot: incomingCare.snapshot,
+          pendingEvents:
+            existingSession?.circleId === incomingCare.circleId
+              ? existingSession.pendingEvents
+              : [],
+          savedAt: new Date().toISOString(),
+        };
+        saveCarerSession(session);
+        setCarerSession(session);
+        setUnlocked(true);
+        setLoading(false);
+        return;
+      }
+
       const [loadedLogs, loadedSettings, persisted] = await Promise.all([
         loadAllLogs(),
         loadSettings(),
@@ -106,8 +155,34 @@ export const App: React.FC = () => {
       ]);
       if (!active) return;
 
+      const pinnedCarerSession =
+        !loadedSettings.onboardingCompleted && loadedLogs.length === 0 ? loadCarerSession() : null;
+      if (pinnedCarerSession) {
+        setCarerSession(pinnedCarerSession);
+        setUnlocked(true);
+        setLoading(false);
+        return;
+      }
+
       let workingLogs = loadedLogs;
       const workingSettings = loadedSettings;
+
+      // Check for Care Circle static sync-back link (?careSync=1#e=...)
+      if (typeof window !== 'undefined' && workingSettings.careCircle?.circleKey) {
+        const syncEvent = await parseCareSyncBackUrl(
+          window.location.href,
+          workingSettings.careCircle.circleKey
+        );
+        if (syncEvent) {
+          const prev = workingLogs.find((l) => l.date === syncEvent.date);
+          const mergedLog = mergeCareEventIntoLog(prev, syncEvent);
+          await saveDailyLog(mergedLog);
+          workingLogs = [...workingLogs.filter((l) => l.date !== mergedLog.date), mergedLog].sort(
+            (a, b) => a.date.localeCompare(b.date)
+          );
+          showToast(`Auto-saved check-in from ${syncEvent.carerName}.`);
+        }
+      }
 
       // Check for iPhone Shortcuts / Watch bridge query params (?action=..., ?tab=..., ?healthImport=...)
       const intent = parseIncomingShortcutUrl(window.location.search);
@@ -148,7 +223,7 @@ export const App: React.FC = () => {
         }
       }
 
-      if (window.location.search) {
+      if (window.location.search || window.location.hash) {
         window.history.replaceState({}, '', window.location.pathname);
       }
 
@@ -227,6 +302,98 @@ export const App: React.FC = () => {
     today,
   ]);
 
+  // Auto-save incoming Carer Helper updates cleanly without morning approval chores
+  useEffect(() => {
+    const circle = settings.careCircle;
+    if (loading || showOnboarding || carerSession || !circle || circle.status !== 'active') {
+      return;
+    }
+
+    let active = true;
+    const relayUrl = getGeminiProxyUrl();
+
+    const applyIncomingEvents = async (events: CareSyncEvent[]) => {
+      if (!active || events.length === 0) return;
+      const workingMap = new Map(logsRef.current.map((l) => [l.date, l]));
+      for (const ev of events) {
+        const merged = mergeCareEventIntoLog(workingMap.get(ev.date), ev);
+        await saveDailyLog(merged);
+        workingMap.set(ev.date, merged);
+      }
+      if (!active) return;
+      const nextLogs = Array.from(workingMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+      logsRef.current = nextLogs;
+      setLogs(nextLogs);
+      const latest = events[events.length - 1];
+      showToast(`Auto-saved update from ${latest.carerName}.`);
+    };
+
+    const pollCareSync = async () => {
+      const localEvents = drainLocalCareEvents(circle.circleId);
+      const remoteEvents = relayUrl
+        ? await pullCareEventsFromRelay(relayUrl, circle.circleId, circle.circleKey)
+        : [];
+      const combined = [...localEvents, ...remoteEvents];
+      if (combined.length > 0) {
+        await applyIncomingEvents(combined);
+        if (relayUrl && remoteEvents.length > 0) {
+          void ackCareEventsOnRelay(
+            relayUrl,
+            circle.circleId,
+            remoteEvents.map((e) => e.id)
+          );
+        }
+      }
+    };
+
+    void pollCareSync();
+    const timer = window.setInterval(() => void pollCareSync(), 25000);
+    const onFocusOrOnline = () => void pollCareSync();
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(CARE_BROADCAST_CHANNEL);
+        channel.onmessage = (msg) => {
+          const data = msg.data as { type?: string; event?: CareSyncEvent } | undefined;
+          if (data?.type === 'care_event' && data.event?.circleId === circle.circleId) {
+            drainLocalCareEvents(circle.circleId);
+            void applyIncomingEvents([data.event]);
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      channel?.close();
+    };
+  }, [loading, showOnboarding, carerSession, settings.careCircle?.circleId, settings.careCircle?.status, settings.careCircle?.circleKey]);
+
+  // Keep encrypted non-private Care Snapshot fresh on relay whenever cycle logs or settings update
+  useEffect(() => {
+    const circle = settings.careCircle;
+    const relayUrl = getGeminiProxyUrl();
+    if (loading || showOnboarding || carerSession || !circle || !relayUrl) return;
+    const timer = window.setTimeout(() => {
+      const snapshot = buildCareSnapshot(prediction, logs, settings);
+      void pushCareSnapshotToRelay(relayUrl, circle, snapshot);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [loading, showOnboarding, carerSession, prediction, logs, settings]);
+
+  const careCheckInEval = useMemo(
+    () => evaluateCareCircleCheckIn(logs, settings, Date.now(), today),
+    [logs, settings, today]
+  );
+
   const handleSaveLog = async (nextLog: DailyLog, silentToast = false) => {
     if (isLogEmpty(nextLog)) {
       await deleteDailyLog(nextLog.date);
@@ -286,11 +453,30 @@ export const App: React.FC = () => {
   };
 
   const handleClearAll = async () => {
+    if (settings.careCircle?.circleId) {
+      const relayUrl = getGeminiProxyUrl();
+      if (relayUrl) void revokeCareCircleOnRelay(relayUrl, settings.careCircle.circleId);
+    }
+    clearCarerSession();
     await clearAllData();
     setLogs([]);
     setSettings(DEFAULT_SETTINGS);
     setShowOnboarding(true);
     showToast('Fresh slate ready.');
+  };
+
+  const enterCarerPreviewFromUrl = async (url: string) => {
+    const parsed = await parseCareUrl(url);
+    if (!parsed) return;
+    const session: CarerSession = {
+      circleId: parsed.circleId,
+      circleKey: parsed.circleKey,
+      snapshot: parsed.snapshot,
+      pendingEvents: [],
+      savedAt: new Date().toISOString(),
+    };
+    saveCarerSession(session);
+    setCarerSession(session);
   };
 
   const handleCompleteOnboarding = async (nextSettings: UserSettings, initialLogs: DailyLog[]) => {
@@ -324,6 +510,21 @@ export const App: React.FC = () => {
           Opening {getBrandTitle(settings.displayName, settings.brandMode)}...
         </p>
       </div>
+    );
+  }
+
+  if (carerSession) {
+    return (
+      <CarerHelperView
+        initialSession={carerSession}
+        onExitCarerMode={() => {
+          clearCarerSession();
+          setCarerSession(null);
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+      />
     );
   }
 
@@ -641,6 +842,10 @@ export const App: React.FC = () => {
             logs={logs}
             prediction={prediction}
             discreetCalendar={settings.discreetCalendar}
+            heightCm={settings.heightCm}
+            weightGoalKg={settings.weightGoalKg}
+            sleepGoalHours={settings.sleepGoalHours}
+            healthProfile={settings.healthProfile}
             rangeLabel={settings.goal !== 'track_pregnancy' ? rangeChipLabel : undefined}
             onEditRange={settings.goal !== 'track_pregnancy' ? openRangeEditor : undefined}
           />
@@ -658,6 +863,7 @@ export const App: React.FC = () => {
             onLoadDemoData={handleLoadDemo}
             onClearAll={handleClearAll}
             onReplayOnboarding={() => setShowOnboarding(true)}
+            onPreviewCarerUrl={enterCarerPreviewFromUrl}
           />
         )}
       </main>
@@ -712,14 +918,49 @@ export const App: React.FC = () => {
         </button>
       </nav>
 
-      {editingDate && (
-        <DailyLogSheet
-          dateKey={editingDate}
-          initialLog={logMap.get(editingDate)}
-          onSave={handleSaveLog}
-          onClose={() => setEditingDate(null)}
-        />
-      )}
+      {editingDate && (() => {
+        const editingSummary = buildDaySummary(editingDate, logMap, prediction);
+        return (
+          <DailyLogSheet
+            dateKey={editingDate}
+            initialLog={logMap.get(editingDate)}
+            allLogs={logs}
+            isActivePeriodDay={editingSummary.isLoggedPeriod}
+            cycleDay={editingSummary.cycleDay}
+            phase={editingSummary.phase}
+            customSymptoms={settings.customSymptoms}
+            customMoods={settings.customMoods}
+            customTriggers={settings.customTriggers}
+            customActivities={settings.customActivities}
+            onAddCustomSymptom={(label) => {
+              const prev = settings.customSymptoms ?? [];
+              if (!prev.includes(label)) {
+                void handleUpdateSettings({ ...settings, customSymptoms: [...prev, label] });
+              }
+            }}
+            onAddCustomMood={(label) => {
+              const prev = settings.customMoods ?? [];
+              if (!prev.includes(label)) {
+                void handleUpdateSettings({ ...settings, customMoods: [...prev, label] });
+              }
+            }}
+            onAddCustomTrigger={(label) => {
+              const prev = settings.customTriggers ?? [];
+              if (!prev.includes(label)) {
+                void handleUpdateSettings({ ...settings, customTriggers: [...prev, label] });
+              }
+            }}
+            onAddCustomActivity={(label) => {
+              const prev = settings.customActivities ?? [];
+              if (!prev.includes(label)) {
+                void handleUpdateSettings({ ...settings, customActivities: [...prev, label] });
+              }
+            }}
+            onSave={handleSaveLog}
+            onClose={() => setEditingDate(null)}
+          />
+        );
+      })()}
 
       {showAiModal && (
         <KuhuAiModal
@@ -894,6 +1135,48 @@ export const App: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+      {/* Prompt existing users once to optionally add 1 person to Care Circle */}
+      {settings.onboardingCompleted &&
+        !showOnboarding &&
+        !showRangeEditor &&
+        (settings.cycleLengthRangeConfigured || settings.goal === 'track_pregnancy') &&
+        (settings.namePromptCompleted ||
+          (Boolean(settings.displayName.trim()) &&
+            settings.displayName.trim().toLowerCase() !== 'friend')) &&
+        !settings.careCirclePromptCompleted &&
+        !settings.careCircle && (
+          <CareCircleCheckInSheet
+            mode="existing_once"
+            settings={settings}
+            logs={logs}
+            prediction={prediction}
+            onUpdateSettings={handleUpdateSettings}
+            onClose={() => {}}
+            onToast={showToast}
+            onPreviewCarerUrl={enterCarerPreviewFromUrl}
+          />
+        )}
+
+      {/* 6-month & uncovered tracking gap Care Circle check-in (positive tone only) */}
+      {settings.onboardingCompleted &&
+        !showOnboarding &&
+        !showRangeEditor &&
+        settings.careCirclePromptCompleted &&
+        !careCheckInDismissed &&
+        careCheckInEval.shouldPrompt &&
+        careCheckInEval.reason && (
+          <CareCircleCheckInSheet
+            mode={careCheckInEval.reason}
+            gapDays={careCheckInEval.gapDays}
+            settings={settings}
+            logs={logs}
+            prediction={prediction}
+            onUpdateSettings={handleUpdateSettings}
+            onClose={() => setCareCheckInDismissed(true)}
+            onToast={showToast}
+            onPreviewCarerUrl={enterCarerPreviewFromUrl}
+          />
         )}
     </div>
   );

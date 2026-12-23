@@ -25,6 +25,11 @@ All logs live **100% locally on your device** in `IndexedDB` — zero accounts r
 - **Optional Kuhu AI (BYOK Gemini 2.5 Flash or Self-Hosted Worker Proxy + Offline Chat-to-Log):**
   - Natural-language check-in extraction works **100% offline** with no API key (`"mild cramps, slept 7.5h, temp 36.68"`).
   - Optionally add a free Google AI Studio key in **Profile** (keys stay strictly in local `IndexedDB` and are stripped from exported backups), or deploy [`worker/src/index.ts`](worker/src/index.ts) to Cloudflare Workers with `wrangler secret put GEMINI_API_KEY` and set `VITE_GEMINI_PROXY_URL` so your key stays server-side.
+- **Care Circle (1 Trusted Helper Slot + Carer Helper Mode):**
+  - Invite **1 trusted helper** (partner, mom, sister, or friend) during setup, via a one-time prompt, or anytime in **Profile → Care Circle** (with Pause, Replace, and instant link revocation).
+  - Generates an offline **QR code + end-to-end encrypted shareable link** (`AES-256-GCM` key in URL `#fragment`) that your helper can **Pin to Home Screen**.
+  - **Carer Helper Mode** lets them log flow, symptoms, and comfort care, view tailored **Care Advice**, and use **Ask Care AI** without ever seeing private notes, intimacy, or test results—auto-saving cleanly for you with zero morning approval chores (via your optional Worker `CareCircleHub` Durable Object relay, same-device channel, or 1-tap encrypted sync link).
+  - Gentle, zero-blame **6-month & tracking-gap check-ins** highlight extra helper coverage and offer **Keep / Replace / Pause**.
 - **Apple Watch & iPhone Widget Bridges:**
   - Exports `.ics` (with optional discreet labels like `"Red Moon"` / `"Peak Bloom"`) for Apple Calendar & Watch face complications.
   - Generates a copy-paste **Scriptable** iPhone Home/Lock Screen widget script.

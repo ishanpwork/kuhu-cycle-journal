@@ -1,6 +1,8 @@
 import {
+  ACTIVITY_OPTIONS,
   MOOD_OPTIONS,
   SYMPTOM_OPTIONS,
+  TRIGGER_OPTIONS,
   type CopyTone,
   type CyclePrediction,
   type DailyLog,
@@ -8,6 +10,7 @@ import {
   type OvulationTestResult,
   type UserSettings,
 } from '../types/cycle';
+import type { CareSanitizedLog, CareSnapshot } from './careCircle';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -45,6 +48,8 @@ export function parseNaturalCheckinOffline(text: string, base: DailyLog): DailyL
 
   // Symptoms
   const symSynonyms: Array<[RegExp, (typeof SYMPTOM_OPTIONS)[number]]> = [
+    [/\bdrawing\s*pain\b/, 'Drawing pain'],
+    [/\babdominal\s*pain|belly\s*pain\b/, 'Abdominal pain'],
     [/\bcramp(s|y|ing)?\b/, 'Cramps'],
     [/\bbloat(ed|ing)?\b/, 'Bloating'],
     [/\bheadache|migraine\b/, 'Headache'],
@@ -52,8 +57,10 @@ export function parseNaturalCheckinOffline(text: string, base: DailyLog): DailyL
     [/\btender|sore\s*breast/, 'Tender breasts'],
     [/\b(fatigue|tired|exhausted|sleepy|drained)\b/, 'Fatigue'],
     [/\bacne|breakout|pimple\b/, 'Acne'],
+    [/\bincreased\s*appetite\b/, 'Increased appetite'],
     [/\b(crav(e|ing|ings)|chocolate|sweet|hungry)\b/, 'Cravings'],
     [/\bnause(a|ous)\b/, 'Nausea'],
+    [/\bfeel(ing)?\s*good\b/, 'Feel good'],
     [/\bhot\s*flash/, 'Hot flashes'],
     [/\bnight\s*sweat/, 'Night sweats'],
     [/\binsomnia|can'?t sleep|awake\b/, 'Insomnia'],
@@ -69,17 +76,55 @@ export function parseNaturalCheckinOffline(text: string, base: DailyLog): DailyL
   // Moods
   const moodSynonyms: Array<[RegExp, (typeof MOOD_OPTIONS)[number]]> = [
     [/\bcalm|chill|relaxed\b/, 'Calm'],
-    [/\bhappy|good|great|joy|bright\b/, 'Happy'],
+    [/\bhappy|great|joy|bright\b/, 'Happy'],
+    [/\bneutral\b/, 'Neutral'],
     [/\benergetic|high energy|pumped\b/, 'Energetic'],
-    [/\banxious|anxiet(y)|stressed|worried\b/, 'Anxious'],
+    [/\bpanic\b/, 'Panic'],
+    [/\banxious|anxiet(y)|worried\b/, 'Anxious'],
+    [/\banger|angry\b/, 'Angry'],
     [/\birritated|annoyed|grumpy|moody\b/, 'Irritated'],
     [/\bsad|down|cry(ing)?|blue\b/, 'Sad'],
     [/\bmood\s*swings?\b/, 'Mood swings'],
+    [/\bswings?\b/, 'Swings'],
     [/\blow\s*energy|sluggish\b/, 'Low energy'],
+    [/\bself[- ]?critical\b/, 'Very self-critical'],
   ];
   for (const [re, label] of moodSynonyms) {
     if (re.test(lower) && !next.moods.includes(label)) {
       next.moods.push(label);
+    }
+  }
+
+  // Triggers / Life events
+  const triggerSynonyms: Array<[RegExp, (typeof TRIGGER_OPTIONS)[number]]> = [
+    [/\bstress(ed)?\b/, 'Stress'],
+    [/\btravel(ing|led|ed)?|flight|trip\b/, 'Travel'],
+    [/\bsick|ill(ness)?|fever|cold\b/, 'Illness'],
+    [/\bpoor\s*sleep|bad\s*sleep\b/, 'Poor sleep'],
+    [/\balcohol|wine|drink(ing)?\b/, 'Alcohol'],
+    [/\bmedication|meds|ibuprofen\b/, 'Medication'],
+  ];
+  for (const [re, label] of triggerSynonyms) {
+    if (re.test(lower)) {
+      next.triggers = next.triggers ?? [];
+      if (!next.triggers.includes(label)) next.triggers.push(label);
+    }
+  }
+
+  // Activities
+  const activitySynonyms: Array<[RegExp, (typeof ACTIVITY_OPTIONS)[number]]> = [
+    [/\bwalk(ing|ed)?\b/, 'Walking'],
+    [/\byoga\b/, 'Yoga'],
+    [/\brun(ning)?|jog(ging)?\b/, 'Running'],
+    [/\bstrength|gym|weights\b/, 'Strength'],
+    [/\bcycl(e|ing)|bike\b/, 'Cycling'],
+    [/\bswim(ming)?\b/, 'Swimming'],
+    [/\brest(ing|ed)?\b/, 'Rest'],
+  ];
+  for (const [re, label] of activitySynonyms) {
+    if (re.test(lower)) {
+      next.activities = next.activities ?? [];
+      if (!next.activities.includes(label)) next.activities.push(label);
     }
   }
 
@@ -103,11 +148,17 @@ export function parseNaturalCheckinOffline(text: string, base: DailyLog): DailyL
     if (hrs >= 0 && hrs <= 24) next.sleepHours = hrs;
   }
 
-  // Water glasses
-  const waterMatch = lower.match(/(\d+)\s*(?:glasses?|cups?)\s*(?:of\s*)?water|drank\s*(\d+)\s*water/i);
-  if (waterMatch) {
-    const glasses = Number(waterMatch[1] ?? waterMatch[2]);
-    if (glasses >= 0 && glasses <= 30) next.waterGlasses = glasses;
+  // Water (litres preferred; converts legacy glasses/cups at 0.25 L)
+  const litreMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:l|litres?|liters?)\s*(?:of\s*)?(?:water)?/i);
+  const glassMatch = lower.match(/(\d+)\s*(?:glasses?|cups?)\s*(?:of\s*)?water|drank\s*(\d+(?:\.\d+)?)\s*water/i);
+  if (litreMatch) {
+    const litres = Number(litreMatch[1]);
+    if (litres >= 0 && litres <= 15) next.waterLitres = Number(litres.toFixed(2));
+  } else if (glassMatch) {
+    const raw = Number(glassMatch[1] ?? glassMatch[2]);
+    if (raw >= 0 && raw <= 30) {
+      next.waterLitres = glassMatch[1] ? Number((raw * 0.25).toFixed(2)) : Number(raw.toFixed(2));
+    }
   }
 
   // LH ovulation test
@@ -291,10 +342,12 @@ export async function parseCheckinWithGemini(
   "flow": "none" | "spotting" | "light" | "medium" | "heavy" | "clots",
   "symptoms": array from ${JSON.stringify(SYMPTOM_OPTIONS)},
   "moods": array from ${JSON.stringify(MOOD_OPTIONS)},
+  "triggers": array from ${JSON.stringify(TRIGGER_OPTIONS)},
+  "activities": array from ${JSON.stringify(ACTIVITY_OPTIONS)},
   "ovulationTest": "none" | "negative" | "positive",
   "bbtCelsius": number or null,
   "sleepHours": number or null,
-  "waterGlasses": number or null,
+  "waterLitres": number or null,
   "pillTaken": boolean or null
 }
 Note: "${text.trim()}"`;
@@ -308,9 +361,12 @@ Note: "${text.trim()}"`;
       flow: FlowIntensity;
       symptoms: string[];
       moods: string[];
+      triggers: string[];
+      activities: string[];
       ovulationTest: OvulationTestResult;
       bbtCelsius: number | null;
       sleepHours: number | null;
+      waterLitres: number | null;
       waterGlasses: number | null;
       pillTaken: boolean | null;
     }>;
@@ -321,12 +377,27 @@ Note: "${text.trim()}"`;
     const validMoods = Array.isArray(parsed.moods)
       ? parsed.moods.filter((m) => (MOOD_OPTIONS as readonly string[]).includes(m))
       : [];
+    const validTriggers = Array.isArray(parsed.triggers)
+      ? parsed.triggers.filter((t) => (TRIGGER_OPTIONS as readonly string[]).includes(t))
+      : [];
+    const validActivities = Array.isArray(parsed.activities)
+      ? parsed.activities.filter((a) => (ACTIVITY_OPTIONS as readonly string[]).includes(a))
+      : [];
+
+    const incomingWaterLitres =
+      typeof parsed.waterLitres === 'number' && parsed.waterLitres >= 0 && parsed.waterLitres <= 15
+        ? Number(parsed.waterLitres.toFixed(2))
+        : typeof parsed.waterGlasses === 'number' && parsed.waterGlasses >= 0 && parsed.waterGlasses <= 30
+          ? Number((parsed.waterGlasses * 0.25).toFixed(2))
+          : undefined;
 
     return {
       ...base,
       flow: parsed.flow && parsed.flow !== 'none' ? parsed.flow : base.flow,
       symptoms: Array.from(new Set([...base.symptoms, ...validSymptoms])),
       moods: Array.from(new Set([...base.moods, ...validMoods])),
+      triggers: Array.from(new Set([...(base.triggers ?? []), ...validTriggers])),
+      activities: Array.from(new Set([...(base.activities ?? []), ...validActivities])),
       ovulationTest:
         parsed.ovulationTest && parsed.ovulationTest !== 'none'
           ? parsed.ovulationTest
@@ -339,15 +410,128 @@ Note: "${text.trim()}"`;
         typeof parsed.sleepHours === 'number' && parsed.sleepHours >= 0 && parsed.sleepHours <= 24
           ? parsed.sleepHours
           : base.sleepHours,
-      waterGlasses:
-        typeof parsed.waterGlasses === 'number' && parsed.waterGlasses >= 0 && parsed.waterGlasses <= 30
-          ? parsed.waterGlasses
-          : base.waterGlasses,
+      waterLitres: incomingWaterLitres ?? base.waterLitres,
       pillTaken: typeof parsed.pillTaken === 'boolean' ? parsed.pillTaken : base.pillTaken,
       notes: base.notes.trim() || text.trim(),
       updatedAt: new Date().toISOString(),
     };
   } catch {
     return parseNaturalCheckinOffline(text, base);
+  }
+}
+
+/**
+ * Builds a strictly de-identified, note-free context for Ask Care AI.
+ */
+export function buildDeidentifiedCareContext(
+  snapshot: CareSnapshot,
+  selectedLog?: CareSanitizedLog
+): string {
+  const active = selectedLog ?? snapshot.recentLogs[snapshot.recentLogs.length - 1];
+  const recentSummary = snapshot.recentLogs.slice(-5).map((l) => {
+    const parts = [l.date];
+    if (l.flow !== 'none') parts.push(`flow:${l.flow}`);
+    if (l.symptoms.length > 0) parts.push(`symptoms:[${l.symptoms.join(',')}]`);
+    if (l.careActions.length > 0) parts.push(`care:[${l.careActions.join(',')}]`);
+    return parts.join(' ');
+  });
+
+  return [
+    `Goal: ${snapshot.goal}`,
+    `Current cycle day: ${snapshot.prediction.currentCycleDay ?? 'unknown'}`,
+    `Current phase: ${snapshot.prediction.currentPhase ?? 'unknown'}`,
+    `Days until next period: ${snapshot.prediction.daysUntilNextPeriod ?? 'unknown'}`,
+    active
+      ? `Selected day (${active.date}): flow=${active.flow}, symptoms=[${active.symptoms.join(',')}], care=[${active.careActions.join(',')}]`
+      : 'Selected day: no symptoms logged yet',
+    `Recent non-private logs: ${recentSummary.length > 0 ? recentSummary.join(' | ') : 'none yet'}`,
+  ].join('\n');
+}
+
+export function answerCareAiOffline(
+  question: string,
+  snapshot: CareSnapshot,
+  selectedLog?: CareSanitizedLog
+): string {
+  const lower = question.toLowerCase();
+  const phase = snapshot.prediction.currentPhase;
+  const active = selectedLog ?? snapshot.recentLogs[snapshot.recentLogs.length - 1];
+  const symptoms = active?.symptoms ?? [];
+
+  if (/\b(cramp|pain|back|ache|hurt)\b/.test(lower) || symptoms.includes('Cramps')) {
+    return 'Warmth helps most right away: offer a heating pad on the lower belly or lower back, warm ginger or chamomile tea, and water. Taking small chores off her plate lets her rest comfortably. If pain feels severe or sudden, check in with a clinician.';
+  }
+  if (/\b(food|snack|eat|tea|drink|crav)\b/.test(lower)) {
+    if (phase === 'menstrual') {
+      return 'Warm, iron- and magnesium-friendly foods work great: ginger or peppermint tea, dark chocolate, warm soup, bananas, or roasted nuts—plus steady water or electrolytes.';
+    }
+    if (phase === 'luteal') {
+      return 'Slow-release carbs and magnesium help steady pre-period energy: oats, dark chocolate, yogurt with berries, avocado toast, or herbal tea.';
+    }
+    return 'Simple hydration (water or herbal tea) paired with a balanced snack like fruit, nuts, or warm soup is always welcome and easy on digestion.';
+  }
+  if (/\b(heavy|clot|bleed|soak|pad)\b/.test(lower) || active?.flow === 'heavy' || active?.flow === 'clots') {
+    return 'During heavier flow days, prioritize hydration with electrolytes, iron-rich meals, and plenty of rest. Offer to handle errands or standing chores. If bleeding soaks a pad or tampon every hour for 2+ hours, encourage medical advice.';
+  }
+  if (/\b(nausea|sick|stomach|bloat)\b/.test(lower)) {
+    return 'Keep scents light and offer small plain bites (crackers, toast, warm ginger tea) and slow sips of water rather than a large meal.';
+  }
+  if (/\b(hot flash|sweat|perimenopause|sleep|insomnia)\b/.test(lower)) {
+    return 'Cool comfort helps most: cold water nearby, breathable cotton layers, a quiet cool room before bed, and gentle wind-down time without screens.';
+  }
+  if (/\b(mood|anxious|sad|irritat|hover|say|support)\b/.test(lower)) {
+    return 'Low-pressure presence works best: offer one concrete option (“Tea, heating pad, or quiet hour?”) rather than open-ended questions, and handle one household task quietly.';
+  }
+  if (phase === 'menstrual') {
+    return 'During the menstrual phase, warmth (heating pad or warm tea), hydration, and lightening daily chores help most. Let her set the pace for rest or company.';
+  }
+  if (phase === 'luteal') {
+    return 'In the luteal phase, energy often dips closer to the next period. Cozy evenings, comforting snacks, patience, and keeping plans flexible are great support.';
+  }
+  if (phase === 'fertile' || phase === 'ovulation') {
+    return 'Energy is often brighter during the fertile window. Keep water handy, support light movement or time together, and log any symptoms or care actions anytime.';
+  }
+  return 'Focus on simple, practical comfort: keep water or warm tea nearby, ask before jumping into big plans, and check in lightly on cramps, sleep, or errands you can cover.';
+}
+
+export async function askCareAi(
+  apiKey: string | undefined,
+  question: string,
+  snapshot: CareSnapshot,
+  selectedLog?: CareSanitizedLog
+): Promise<{ reply: string; mode: 'gemini' | 'offline' }> {
+  if (!isGeminiAvailable(apiKey)) {
+    return {
+      reply: answerCareAiOffline(question, snapshot, selectedLog),
+      mode: 'offline',
+    };
+  }
+
+  const context = buildDeidentifiedCareContext(snapshot, selectedLog);
+  const systemPrompt = [
+    'You are Kuhu Care AI, guiding a trusted Care Circle helper (partner, family, or friend) on how to support someone warmly and practically.',
+    'Keep answers under 110 words, concrete, kind, and zero-jargon.',
+    'Never reveal or speculate on private notes, and never diagnose medical conditions; advise seeing a clinician for severe pain, fever, or soaking bleeding.',
+  ].join(' ');
+
+  try {
+    const reply = await callGemini(apiKey, {
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          parts: [
+            {
+              text: `De-identified cycle & care context:\n${context}\n\nHelper question:\n${question.trim()}`,
+            },
+          ],
+        },
+      ],
+    });
+    return { reply, mode: 'gemini' };
+  } catch {
+    return {
+      reply: answerCareAiOffline(question, snapshot, selectedLog),
+      mode: 'offline',
+    };
   }
 }

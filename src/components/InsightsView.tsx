@@ -8,18 +8,23 @@ import {
   HeartPulse,
   Pencil,
   Printer,
+  Sparkles,
   Thermometer,
 } from 'lucide-react';
 import { formatShortDate } from '../lib/dates';
 import { computeTopSymptomsByPhase, extractCycles } from '../lib/predictions';
 import { buildCalendarIcs } from '../lib/storage';
 import { SymptomIcon } from './SymbolIcons';
-import type { CyclePrediction, DailyLog } from '../types/cycle';
+import type { CyclePrediction, DailyLog, HealthProfileAssessment } from '../types/cycle';
 
 interface InsightsViewProps {
   logs: DailyLog[];
   prediction: CyclePrediction;
   discreetCalendar?: boolean;
+  heightCm?: number;
+  weightGoalKg?: number;
+  sleepGoalHours?: number;
+  healthProfile?: HealthProfileAssessment;
   rangeLabel?: string;
   onEditRange?: () => void;
 }
@@ -28,6 +33,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   logs,
   prediction,
   discreetCalendar = false,
+  heightCm,
+  weightGoalKg,
+  sleepGoalHours,
+  healthProfile,
   rangeLabel,
   onEditRange,
 }) => {
@@ -39,6 +48,50 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     .slice(-28);
   const topSymptoms = computeTopSymptomsByPhase(logs, prediction);
   const visibleCycles = showAllChapters ? [...cycles].reverse() : [...cycles].reverse().slice(0, 3);
+
+  const sleepLogs = logs.filter((l) => typeof l.sleepHours === 'number');
+  const waterLogs = logs.filter((l) => typeof l.waterLitres === 'number');
+  const weightLogs = logs.filter((l) => typeof l.weightKg === 'number');
+  const pillDaysCount = logs.slice(-30).filter((l) => l.pillTaken).length;
+
+  const avgSleep =
+    sleepLogs.length > 0
+      ? (sleepLogs.reduce((s, l) => s + (l.sleepHours ?? 0), 0) / sleepLogs.length).toFixed(1)
+      : null;
+  const avgWaterLitres =
+    waterLogs.length > 0
+      ? (waterLogs.reduce((s, l) => s + (l.waterLitres ?? 0), 0) / waterLogs.length).toFixed(2)
+      : null;
+  const latestWeight =
+    weightLogs.length > 0 ? weightLogs[weightLogs.length - 1].weightKg : null;
+  const bmi =
+    latestWeight !== null && latestWeight !== undefined && heightCm && heightCm > 0
+      ? (latestWeight / (heightCm / 100) ** 2).toFixed(1)
+      : null;
+
+  const countTags = (pick: (l: DailyLog) => string[] | undefined) => {
+    const counts = new Map<string, number>();
+    for (const l of logs) {
+      for (const item of pick(l) ?? []) {
+        counts.set(item, (counts.get(item) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  };
+
+  const topTriggers = countTags((l) => l.triggers);
+  const topActivities = countTags((l) => l.activities);
+  const showWellbeingCard = Boolean(
+    avgSleep ||
+      avgWaterLitres ||
+      latestWeight !== null ||
+      weightGoalKg ||
+      sleepGoalHours ||
+      pillDaysCount > 0
+  );
 
   const handleDownloadIcs = () => {
     const ics = buildCalendarIcs(prediction, discreetCalendar);
@@ -258,8 +311,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
         {showPatterns && (
           <div className="accordion-body">
-            {topSymptoms.length === 0 ? (
-              <p className="section-sub">Your symptom patterns appear here automatically.</p>
+            {topSymptoms.length === 0 && topTriggers.length === 0 && topActivities.length === 0 ? (
+              <p className="section-sub">Your symptom, trigger, and movement patterns appear here automatically.</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {topSymptoms.map((item) => (
@@ -291,11 +344,125 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     </span>
                   </div>
                 ))}
+
+                {(topTriggers.length > 0 || topActivities.length > 0) && (
+                  <div className="chip-group" style={{ marginTop: 4 }}>
+                    {topTriggers.map((t) => (
+                      <span key={`tr-${t.label}`} className="chip active">
+                        {t.label} · {t.count}×
+                      </span>
+                    ))}
+                    {topActivities.map((a) => (
+                      <span key={`ac-${a.label}`} className="chip active fertile">
+                        {a.label} · {a.count}×
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
         )}
       </section>
+
+      {showWellbeingCard && (
+        <section className="surface-card" aria-label="Wellbeing and habits">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+            <Sparkles size={18} aria-hidden="true" />
+            <h3 className="section-heading" style={{ margin: 0 }}>
+              Habits &amp; vitals
+            </h3>
+          </div>
+          <div className="stats-grid">
+            {(avgSleep !== null || sleepGoalHours !== undefined) && (
+              <div className="stat-box">
+                <div className="stat-val">{avgSleep !== null ? `${avgSleep}h` : `${sleepGoalHours}h`}</div>
+                <div className="stat-lbl">{avgSleep !== null ? 'Avg sleep' : 'Sleep goal'}</div>
+                {avgSleep !== null && sleepGoalHours !== undefined && (
+                  <div className="stat-sub">goal {sleepGoalHours}h</div>
+                )}
+              </div>
+            )}
+            {avgWaterLitres !== null && (
+              <div className="stat-box">
+                <div className="stat-val">{avgWaterLitres} L</div>
+                <div className="stat-lbl">Avg water</div>
+              </div>
+            )}
+            {pillDaysCount > 0 && (
+              <div className="stat-box">
+                <div className="stat-val">{pillDaysCount}d</div>
+                <div className="stat-lbl">Pill (30d)</div>
+              </div>
+            )}
+            {(latestWeight !== null || weightGoalKg !== undefined) && (
+              <div className="stat-box">
+                <div className="stat-val">
+                  {latestWeight !== null ? `${latestWeight} kg` : `${weightGoalKg} kg`}
+                </div>
+                <div className="stat-lbl">{latestWeight !== null ? 'Latest weight' : 'Goal weight'}</div>
+                {latestWeight !== null && weightGoalKg !== undefined && (
+                  <div className="stat-sub">goal {weightGoalKg} kg</div>
+                )}
+              </div>
+            )}
+            {bmi !== null && (
+              <div className="stat-box">
+                <div className="stat-val">{bmi}</div>
+                <div className="stat-lbl">BMI</div>
+                {heightCm && <div className="stat-sub">{heightCm} cm</div>}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {healthProfile && (healthProfile.activeSigns.length > 0 || healthProfile.conditions.length > 0) && (
+        <section className="surface-card" aria-label="Health screening background">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <h3 className="section-heading" style={{ margin: 0 }}>
+              Health check-in summary
+            </h3>
+            {healthProfile.updatedAt && (
+              <span className="section-sub">{healthProfile.updatedAt.slice(0, 10)}</span>
+            )}
+          </div>
+          {healthProfile.activeSigns.length > 0 && (
+            <div className="chip-group" style={{ marginBottom: 10 }}>
+              {healthProfile.activeSigns.map((sign) => (
+                <span key={sign} className="chip active">
+                  {sign}
+                </span>
+              ))}
+            </div>
+          )}
+          {healthProfile.conditions.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {healthProfile.conditions.map((cond) => (
+                <div
+                  key={cond.condition}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '8px 12px',
+                    borderRadius: 12,
+                    background: 'var(--bg-paper)',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <strong>{cond.condition}</strong>
+                  <span style={{ color: 'var(--ink-secondary)' }}>
+                    {cond.isConfirmed
+                      ? 'Confirmed'
+                      : cond.match.replace(/_/g, ' ')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };
