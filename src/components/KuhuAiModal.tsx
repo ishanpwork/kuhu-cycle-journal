@@ -3,6 +3,7 @@ import { Brain, Check, Send, Trash2, X } from 'lucide-react';
 import {
   appendAndCompactAiMemory,
   askGeminiCoach,
+  assessAiInputGuardrail,
   isGeminiAvailable,
   parseCheckinWithGemini,
   parseNaturalCheckinOffline,
@@ -123,6 +124,15 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
     const raw = (promptText ?? query).trim();
     if (!raw || busy) return;
 
+    const guardrail = assessAiInputGuardrail(raw);
+    if (guardrail.status === 'crisis' && guardrail.directReply) {
+      setError(null);
+      setParsedPreview(null);
+      await recordTurn(raw, guardrail.directReply);
+      setQuery('');
+      return;
+    }
+
     const base = initialLog ?? createEmptyLog(dateKey);
     const offlineParsed = parseNaturalCheckinOffline(raw, base);
     const isQuestion = looksLikeQuestion(raw);
@@ -148,10 +158,14 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
           await recordTurn(raw, reply);
           setQuery('');
         } else if (hasExtractedLogSignals(offlineParsed, base)) {
+          const prefix = guardrail.urgentNotice ? `${guardrail.urgentNotice}\n\n` : '';
           await recordTurn(
             raw,
-            `Spotted check-in details for ${dateKey} below. Tap Save to today to add them, or add a Gemini key in Profile for conversational answers.`
+            `${prefix}Spotted check-in details for ${dateKey} below. Tap Save to today to add them, or add a free Gemini key in Profile for full Q&A.`
           );
+          setQuery('');
+        } else if (guardrail.urgentNotice) {
+          await recordTurn(raw, guardrail.urgentNotice);
           setQuery('');
         } else {
           setError('Add a free Gemini key in Profile → Kuhu AI for Q&A, or type symptoms/vitals to log offline.');

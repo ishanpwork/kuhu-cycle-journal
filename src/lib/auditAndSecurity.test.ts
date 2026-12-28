@@ -15,10 +15,11 @@ import {
   parseIncomingShortcutUrl,
 } from './appleHealthBridge';
 import {
+  appendAndCompactAiMemory,
+  assessAiInputGuardrail,
   buildDeidentifiedCycleContext,
   getGeminiProxyUrl,
   isGeminiAvailable,
-  appendAndCompactAiMemory,
   parseNaturalCheckinOffline,
   resolveGeminiModel,
   stripMarkdownForDisplay,
@@ -606,5 +607,11 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     expect(aiWithKeyHtml).toContain('Flash');
     expect(aiWithKeyHtml).toContain('Pro');
     expect(aiWithKeyHtml).toContain('Running chat with on-device memory');
+
+    expect(assessAiInputGuardrail('Why am I bloated on day 15?').status).toBe('ok');
+    expect(assessAiInputGuardrail('Soaking a pad every hour and feeling faint').status).toBe(
+      'medical_red_flag'
+    );
+    expect(assessAiInputGuardrail('I feel like I might hurt myself').status).toBe('crisis');
   });
 });
