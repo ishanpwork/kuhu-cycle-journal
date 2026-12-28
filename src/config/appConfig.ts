@@ -26,6 +26,6 @@ export const APP_CONFIG = {
    * Paste your cheapest 0%-platform-fee tip/payment link here (e.g. Ko-fi 'https://ko-fi.com/yourname',
    * GitHub Sponsors, or a Stripe Payment Link). Leave empty to fall back to the public GitHub repo.
    */
-  supportUrl: '',
+  supportUrl: 'https://ko-fi.com/ishanpwork',
   proWaitlistUrl: 'https://kuhu-waitlist.ishanpwork.workers.dev/interest',
 } as const;
