@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { getBrandTitle } from './copy';
-import { parseFloOrBackupFiles, parseFloOrBackupText } from './floImport';
+import { parseCycleExportFiles, parseCycleExportText } from './cycleImport';
 import { DEFAULT_SETTINGS } from './storage';
 
-describe('Flo data importer (JSON & CSV)', () => {
-  it('imports Flo operational_data JSON with NCycle and NPointEvent schemas', () => {
-    const floExport = JSON.stringify({
+describe('Cycle data importer (JSON & CSV)', () => {
+  it('imports operational_data JSON with cycles and point_events schemas', () => {
+    const cycleExport = JSON.stringify({
       operational_data: {
         preferences: { cycle_length: 29, period_length: 4 },
         cycles: [
@@ -48,11 +48,14 @@ describe('Flo data importer (JSON & CSV)', () => {
       },
     });
 
-    const result = parseFloOrBackupText(floExport, DEFAULT_SETTINGS);
-    expect(result.sourceKind).toBe('flo_json');
+    const result = parseCycleExportText(cycleExport, DEFAULT_SETTINGS);
+    expect(result.sourceKind).toBe('cycle_json');
     expect(result.importedDays).toBe(10);
     expect(result.backup.settings.defaultCycleLength).toBe(29);
     expect(result.backup.settings.defaultPeriodLength).toBe(4);
+    expect(result.backup.settings.cycleLengthRangeConfigured).toBe(true);
+    expect(result.backup.settings.cycleLengthMin).toBe(29);
+    expect(result.backup.settings.cycleLengthMax).toBe(29);
 
     const oct1 = result.backup.logs.find((l) => l.date === '2026-10-01')!;
     expect(oct1.flow).toBe('light');
@@ -77,7 +80,7 @@ describe('Flo data importer (JSON & CSV)', () => {
       '2026-11-02,medium,Bloating,Happy,36.35,',
     ].join('\n');
 
-    const result = parseFloOrBackupText(csv, DEFAULT_SETTINGS);
+    const result = parseCycleExportText(csv, DEFAULT_SETTINGS);
     expect(result.sourceKind).toBe('csv');
     expect(result.importedDays).toBe(2);
     expect(result.backup.logs[0].flow).toBe('heavy');
@@ -97,7 +100,11 @@ describe('Flo data importer (JSON & CSV)', () => {
         ],
       },
       operationalData: {
-        preferences: [{ preferences: JSON.stringify({ metric_measures: true }) }],
+        preferences: [
+          {
+            preferences: JSON.stringify({ metric_measures: true }),
+          },
+        ],
         profiles: [
           {
             birth_date: '1995-05-14',
@@ -178,10 +185,12 @@ describe('Flo data importer (JSON & CSV)', () => {
           },
         ],
       },
-      piiData: { email: ['synthetic-test@example.com'] },
+      piiData: {
+        email: ['synthetic-test@example.com'],
+      },
     });
 
-    const result = parseFloOrBackupFiles(
+    const result = parseCycleExportFiles(
       [
         { name: 'notes.txt', text: '' },
         { name: 'summary.txt', text: 'FLO ACCOUNT DATA SUMMARY\nUser ID: test\n' },
@@ -194,15 +203,20 @@ describe('Flo data importer (JSON & CSV)', () => {
       DEFAULT_SETTINGS
     );
 
-    expect(result.sourceKind).toBe('flo_json');
+    expect(result.sourceKind).toBe('cycle_json');
     expect(result.importedDays).toBe(10);
 
+    // Midnight-offset 2020-06-07 19:30:00 -> 2020-06-08
     const jun8 = result.backup.logs.find((l) => l.date === '2020-06-08')!;
     expect(jun8).toBeDefined();
     expect(jun8.flow).toBe('light');
     expect(jun8.waterLitres).toBe(1.5);
     expect(jun8.symptoms).toContain('Drawing pain');
 
+    const jun9 = result.backup.logs.find((l) => l.date === '2020-06-09')!;
+    expect(jun9.flow).toBe('medium');
+
+    // Exact daytime timestamp 2026-07-13 14:20:15 stays on 2026-07-13
     const jul13 = result.backup.logs.find((l) => l.date === '2026-07-13')!;
     expect(jul13.flow).toBe('heavy');
     expect(jul13.weightKg).toBe(62.5);
@@ -211,6 +225,7 @@ describe('Flo data importer (JSON & CSV)', () => {
     expect(jul13.triggers).toContain('Stress');
     expect(jul13.activities).toContain('Walking');
 
+    // Profile & health background
     expect(result.backup.settings.birthDate).toBe('1995-05-14');
     expect(result.backup.settings.heightCm).toBe(162);
     expect(result.backup.settings.weightGoalKg).toBe(58);
@@ -218,7 +233,40 @@ describe('Flo data importer (JSON & CSV)', () => {
     expect(result.backup.settings.healthProfile?.activeSigns).toContain(
       'Regular cycles according to standard deviation'
     );
+    expect(result.backup.settings.healthProfile?.conditions[0]).toEqual({
+      condition: 'Polycystic ovary syndrome',
+      match: 'low',
+      isConfirmed: false,
+    });
     expect(JSON.stringify(result.backup)).not.toContain('synthetic-test@example.com');
+  });
+
+  it('falls back cleanly to Flo plain-text cycles summary if JSON is omitted', () => {
+    const txt = [
+      'cycle 0',
+      'Period start date: 2026-05-01 00:00:00.0',
+      'Period end date: 2026-05-05 00:00:00.0',
+      'Pregnant: False',
+      'Period intensity: ',
+      'Day 0: intensity: Low ',
+      'Day 3: intensity: High ',
+      '---------------',
+      'manual events ',
+      '0 - 2026-05-02 00:00:00 - 2026-05-02 00:00:00 - Water - Water - volume=2.0',
+    ].join('\n');
+
+    const res = parseCycleExportFiles(
+      [
+        { name: 'notes.txt', text: '' },
+        { name: 'cycles.txt', text: txt },
+      ],
+      DEFAULT_SETTINGS
+    );
+    expect(res.sourceKind).toBe('flo_text');
+    expect(res.importedDays).toBe(5);
+    expect(res.backup.logs.find((l) => l.date === '2026-05-01')?.flow).toBe('light');
+    expect(res.backup.logs.find((l) => l.date === '2026-05-04')?.flow).toBe('heavy');
+    expect(res.backup.logs.find((l) => l.date === '2026-05-02')?.waterLitres).toBe(2);
   });
 
   it('formats brand modes cleanly', () => {

@@ -6,6 +6,7 @@ import { buildInsightTickerItems } from './copy';
 import { App } from '../App';
 import { CycleRing } from '../components/CycleRing';
 import { KuhuAiModal } from '../components/KuhuAiModal';
+import { OnboardingFlow } from '../components/OnboardingFlow';
 import { RunningInsightTip } from '../components/RunningInsightTip';
 import {
   buildScriptableWidgetCode,
@@ -14,10 +15,11 @@ import {
 } from './appleHealthBridge';
 import {
   buildDeidentifiedCycleContext,
+  getGeminiProxyUrl,
   isGeminiAvailable,
   parseNaturalCheckinOffline,
 } from './geminiAi';
-import { parseFloOrBackupText } from './floImport';
+import { parseCycleExportText } from './cycleImport';
 import { buildDaySummary, computePrediction } from './predictions';
 import {
   buildCalendarIcs,
@@ -143,9 +145,9 @@ describe('Security & Input Hygiene', () => {
   });
 
   it('rejects malformed imports and ignores out-of-range biometric inputs cleanly', () => {
-    expect(() => parseFloOrBackupText('{broken json', DEFAULT_SETTINGS)).toThrow();
-    expect(() => parseFloOrBackupText('{"hello":"world"}', DEFAULT_SETTINGS)).toThrow();
-    expect(() => parseFloOrBackupText('date,flow\n', DEFAULT_SETTINGS)).toThrow();
+    expect(() => parseCycleExportText('{broken json', DEFAULT_SETTINGS)).toThrow();
+    expect(() => parseCycleExportText('{"hello":"world"}', DEFAULT_SETTINGS)).toThrow();
+    expect(() => parseCycleExportText('date,flow\n', DEFAULT_SETTINGS)).toThrow();
 
     const csv = [
       'date,flow,symptoms,mood,bbt,notes',
@@ -153,7 +155,7 @@ describe('Security & Input Hygiene', () => {
       'not-a-date,heavy,Cramps,Calm,36.5,bad',
     ].join('\n');
 
-    const res = parseFloOrBackupText(csv, DEFAULT_SETTINGS);
+    const res = parseCycleExportText(csv, DEFAULT_SETTINGS);
     expect(res.importedDays).toBe(1);
     expect(res.backup.logs[0].bbtCelsius).toBeUndefined();
     expect(res.backup.logs[0].notes).toBe('<script>alert(1)</script>');
@@ -182,8 +184,8 @@ describe('Security & Input Hygiene', () => {
       ],
     };
 
-    const parsed = parseFloOrBackupText(JSON.stringify(nativeBackup), DEFAULT_SETTINGS);
-    expect(parsed.sourceKind).toBe('flow_backup');
+    const parsed = parseCycleExportText(JSON.stringify(nativeBackup), DEFAULT_SETTINGS);
+    expect(parsed.sourceKind).toBe('kuhu_backup');
     expect(parsed.importedDays).toBe(1);
     expect(parsed.backup.settings.theme).toBe('rose_cream');
     expect(parsed.backup.settings.copyTone).toBe('sassy_funny');
@@ -254,7 +256,7 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
       <Record type="HKCategoryTypeIdentifierCervicalMucusQuality" startDate="2026-10-14 15:00:00 +0530" value="HKCategoryValueCervicalMucusQualityEggWhite"/>
     </HealthData>`;
 
-    const result = parseFloOrBackupText(xml, DEFAULT_SETTINGS);
+    const result = parseCycleExportText(xml, DEFAULT_SETTINGS);
     expect(result.sourceKind).toBe('apple_health_xml');
     expect(result.importedDays).toBe(4);
     expect(result.backup.logs.find((l) => l.date === '2026-10-01')?.flow).toBe('heavy');
@@ -336,7 +338,7 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     expect(ctx).toContain('Current phase:');
   });
 
-  it('merges late Flo JSON imports cleanly without overwriting existing Kuhu days or PIN/key settings', () => {
+  it('merges late cycle JSON imports cleanly without overwriting existing Kuhu days or PIN/key settings', () => {
     const existingSettings = {
       ...DEFAULT_SETTINGS,
       pinHash: 'hash123',
@@ -435,6 +437,7 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     expect(items[0].tag).toBe('Kuhu AI');
     expect(items.some((i) => i.id === 'sleep-tip')).toBe(true);
     expect(isGeminiAvailable(undefined)).toBe(false);
+    expect(getGeminiProxyUrl()).toBe('');
     expect(isGeminiAvailable('AIza-test')).toBe(true);
   });
 
@@ -489,5 +492,30 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     );
     expect(aiModalHtml).not.toContain('type="password"');
     expect(aiModalHtml).not.toContain('gemini-key-inline');
+    // Defaults to offline Smart chat-to-log when no Gemini API key or proxy is set
+    expect(aiModalHtml).toContain('Extract check-in fields');
+  });
+
+  it('ships launch-ready Open Graph metadata, current Worker Gemini model, and 1-tap onboarding demo', async () => {
+    const fsMod = (await import(/* @vite-ignore */ 'node:' + 'fs')) as {
+      readFileSync: (path: URL, encoding: 'utf8') => string;
+    };
+    const indexHtml = fsMod.readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+    expect(indexHtml).toContain('property="og:image"');
+    expect(indexHtml).toContain('name="twitter:card"');
+
+    const workerSrc = fsMod.readFileSync(new URL('../../worker/src/index.ts', import.meta.url), 'utf8');
+    expect(workerSrc).not.toContain('gemini-2.5-flash');
+    expect(workerSrc).toContain('gemini-flash-lite-latest');
+
+    const onboardingHtml = renderToStaticMarkup(
+      React.createElement(OnboardingFlow, {
+        initialSettings: DEFAULT_SETTINGS,
+        onComplete: async () => {},
+        onImportBackup: async () => {},
+        onTryDemo: async () => {},
+      })
+    );
+    expect(onboardingHtml).toContain('Preview with sample data');
   });
 });

@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  ChevronDown,
-  ChevronUp,
   Droplets,
   HeartHandshake,
   HeartPulse,
@@ -10,7 +8,6 @@ import {
   Plus,
   Smile,
   Sparkles,
-  Thermometer,
   Trash2,
   Wind,
   X,
@@ -34,6 +31,7 @@ import {
 } from '../types/cycle';
 
 interface DailyLogSheetProps {
+  mode?: 'symptoms' | 'vitals';
   dateKey: string;
   initialLog?: DailyLog;
   allLogs?: DailyLog[];
@@ -48,7 +46,7 @@ interface DailyLogSheetProps {
   onAddCustomMood?: (label: string) => void;
   onAddCustomTrigger?: (label: string) => void;
   onAddCustomActivity?: (label: string) => void;
-  onSave: (log: DailyLog) => void;
+  onSave: (log: DailyLog) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -77,11 +75,11 @@ const PRIMARY_TRIGGER_COUNT = 4;
 const PRIMARY_ACTIVITY_COUNT = 4;
 
 const PHASE_LABELS: Record<CyclePhase, string> = {
-  menstrual: 'Period phase',
-  follicular: 'Follicular phase',
-  fertile: 'Fertile window',
-  ovulation: 'Ovulation day',
-  luteal: 'Luteal phase',
+  menstrual: 'Menstrual phase',
+  follicular: 'Follicular phase (estimated)',
+  fertile: 'Follicular phase (estimated)',
+  ovulation: 'Ovulation phase (estimated)',
+  luteal: 'Luteal phase (estimated)',
   pregnancy: 'Pregnancy',
 };
 
@@ -161,6 +159,7 @@ const TagPickerSection: React.FC<TagPickerSectionProps> = ({
             key={item}
             type="button"
             className={`chip ${selected.includes(item) ? `active ${activeClass}`.trim() : ''}`}
+            aria-pressed={selected.includes(item)}
             onClick={() => onToggleItem(item)}
           >
             {renderIcon?.(item)}
@@ -216,6 +215,7 @@ const TagPickerSection: React.FC<TagPickerSectionProps> = ({
 };
 
 export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
+  mode = 'symptoms',
   dateKey,
   initialLog,
   allLogs = [],
@@ -241,6 +241,8 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
     return base;
   });
 
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [newSymptom, setNewSymptom] = useState('');
   const [newMood, setNewMood] = useState('');
   const [newTrigger, setNewTrigger] = useState('');
@@ -280,17 +282,6 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
     (a) => !allActivities.slice(0, PRIMARY_ACTIVITY_COUNT).includes(a)
   );
 
-  const hasVitals =
-    draft.discharge !== 'none' ||
-    draft.ovulationTest !== 'none' ||
-    draft.pregnancyTest !== 'none' ||
-    draft.sex !== 'none' ||
-    Boolean(draft.pillTaken) ||
-    draft.bbtCelsius !== undefined ||
-    draft.weightKg !== undefined ||
-    draft.sleepHours !== undefined ||
-    draft.waterLitres !== undefined;
-
   const [showAllSymptoms, setShowAllSymptoms] = useState(
     hasSecondarySymptom || customSymptoms.length > 0
   );
@@ -301,28 +292,39 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
   const [showAllActivities, setShowAllActivities] = useState(
     hasSecondaryActivity || customActivities.length > 0
   );
-  const [showVitals, setShowVitals] = useState(hasVitals);
-
-  const vitalsSummaryParts: string[] = [];
-  if (draft.bbtCelsius !== undefined) vitalsSummaryParts.push(`${draft.bbtCelsius}°C`);
-  if (draft.waterLitres !== undefined) vitalsSummaryParts.push(`${draft.waterLitres} L`);
-  if (draft.weightKg !== undefined) vitalsSummaryParts.push(`${draft.weightKg} kg`);
-  if (draft.ovulationTest !== 'none') vitalsSummaryParts.push(`LH ${draft.ovulationTest}`);
-  if (draft.discharge !== 'none') vitalsSummaryParts.push(draft.discharge.replace('_', ' '));
-  if (draft.pillTaken) vitalsSummaryParts.push('Pill');
-
   const toggleInList = (list: string[], item: string) =>
     list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 
+  // Keep the sheet open until the IndexedDB transaction has committed; closing
+  // immediately made a fast reload lose a just-saved symptom.
+  const saveAndClose = async (log: DailyLog) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(log);
+      onClose();
+    } catch {
+      setSaveError('Could not save this entry. Your changes are still here; please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
   const handleSave = () => {
-    onSave({ ...draft, updatedAt: new Date().toISOString() });
-    onClose();
+    if (mode === 'vitals') {
+      const readings = [
+        ['Basal temperature (°C)', draft.bbtCelsius, 35, 40], ['Weight (kg)', draft.weightKg, 25, 250],
+        ['Sleep (hours)', draft.sleepHours, 0, 24], ['Water (L)', draft.waterLitres, 0, 15],
+      ] as const;
+      const invalid = readings.find(([,value,min,max]) => value !== undefined && (!Number.isFinite(value) || value < min || value > max));
+      if (invalid) {
+        setSaveError(`${invalid[0]} must be between ${invalid[2]} and ${invalid[3]}, or left blank.`);
+        return;
+      }
+    }
+    void saveAndClose({ ...draft, updatedAt: new Date().toISOString() });
   };
-
-  const handleClearDay = () => {
-    onSave(createEmptyLog(dateKey));
-    onClose();
-  };
+  const handleClearSymptoms = () => void saveAndClose({ ...draft, symptoms: [], moods: [], triggers: [], activities: [], notes: '', updatedAt: new Date().toISOString() });
 
   const commitCustom = (
     raw: string,
@@ -351,24 +353,25 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
   };
 
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label={`Check-in for ${dateKey}`}>
+    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label={`${mode === 'vitals' ? 'Vitals' : 'Symptoms'} for ${dateKey}`}>
       <div className="sheet-panel">
         <div className="sheet-header">
           <div>
             <h2 className="section-heading" style={{ margin: 0 }}>
-              Check-in · {formatShortDate(dateKey)}
+              {mode === 'vitals' ? 'Log vitals' : 'Symptoms'} · {formatShortDate(dateKey)}
             </h2>
             <p className="section-sub">
               {cycleDay ? `Cycle Day ${cycleDay}` : dateKey}
               {phase ? ` · ${PHASE_LABELS[phase]}` : ''}
             </p>
           </div>
-          <button type="button" className="cal-nav-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="cal-nav-btn" onClick={onClose} disabled={saving} aria-label="Close">
             <X size={18} />
           </button>
         </div>
 
         <div className="sheet-body">
+          {mode === 'symptoms' && <>
           <div>
             <span className="field-label field-label-icon">
               <Droplets size={14} aria-hidden="true" />
@@ -380,6 +383,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                   key={opt.value}
                   type="button"
                   className={`chip ${draft.flow === opt.value ? 'active menstrual' : ''}`}
+                  aria-pressed={draft.flow === opt.value}
                   onClick={() => setDraft((d) => ({ ...d, flow: opt.value }))}
                 >
                   <FlowGlyph flow={opt.value} />
@@ -503,34 +507,16 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
             activeClass="fertile"
           />
 
-          <div className="sheet-accordion">
-            <button
-              type="button"
-              className="accordion-trigger"
-              style={{ padding: '12px 14px' }}
-              aria-expanded={showVitals}
-              onClick={() => setShowVitals((v) => !v)}
-            >
-              <span className="accordion-title-wrap">
-                <Thermometer size={16} aria-hidden="true" />
-                <span>
-                  <span className="accordion-title">Vitals, BBT &amp; tests</span>
-                  <span className="accordion-sub">
-                    {vitalsSummaryParts.length > 0
-                      ? vitalsSummaryParts.join(' · ')
-                      : 'Fluid, BBT, LH, intimacy, water (L), sleep, pill'}
-                  </span>
-                </span>
-              </span>
-              {showVitals ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
-            </button>
+          </>}
 
-            {showVitals && (
-              <div className="sheet-accordion-body">
+          {mode === 'vitals' && (
+            <div className="vitals-fields">
+              <p className="section-sub">Enter only what you have measured or recorded. These readings are not fetched automatically.</p>
+
                 <div>
                   <span className="field-label field-label-icon">
                     <Sparkles size={14} aria-hidden="true" />
-                    Fluid
+                    Cervical fluid
                   </span>
                   <div className="chip-group">
                     {DISCHARGE_OPTIONS.map((opt) => (
@@ -549,7 +535,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                 <div className="input-row">
                   <div>
                     <label className="field-label" htmlFor="ovul-test">
-                      LH test
+                      Ovulation (LH) test
                     </label>
                     <select
                       id="ovul-test"
@@ -593,7 +579,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                 <div className="input-row">
                   <div>
                     <label className="field-label" htmlFor="bbt-input">
-                      BBT (°C)
+                      Basal temperature (°C)
                     </label>
                     <input
                       id="bbt-input"
@@ -601,7 +587,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                       step="0.01"
                       min="35"
                       max="40"
-                      placeholder="36.45"
+                      placeholder="e.g. 36.45"
                       className="text-input"
                       value={draft.bbtCelsius ?? ''}
                       onChange={(e) =>
@@ -656,7 +642,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                       step="0.1"
                       min="25"
                       max="250"
-                      placeholder="65.0"
+                      placeholder="e.g. 65"
                       className="text-input"
                       value={draft.weightKg ?? ''}
                       onChange={(e) =>
@@ -680,7 +666,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                       step="0.5"
                       min="0"
                       max="24"
-                      placeholder="7.5"
+                      placeholder="e.g. 7.5"
                       className="text-input"
                       value={draft.sleepHours ?? ''}
                       onChange={(e) =>
@@ -701,7 +687,7 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                       step="0.05"
                       min="0"
                       max="15"
-                      placeholder="1.5"
+                      placeholder="e.g. 1.5"
                       className="text-input"
                       value={draft.waterLitres ?? ''}
                       onChange={(e) =>
@@ -713,10 +699,10 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
                     />
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
+          {mode === 'symptoms' && <>
           <div>
             <span className="field-label field-label-icon">
               <HeartHandshake size={14} aria-hidden="true" />
@@ -760,21 +746,24 @@ export const DailyLogSheet: React.FC<DailyLogSheetProps> = ({
             />
           </div>
 
+          </>}
+          {saveError && <p role="alert" className="section-sub">{saveError}</p>}
           <div className="hero-actions" style={{ marginTop: 0 }}>
-            {initialLog && (
+            {initialLog && mode === 'symptoms' && (initialLog.symptoms.length > 0 || initialLog.moods.length > 0 || !!initialLog.triggers?.length || !!initialLog.activities?.length || !!initialLog.notes.trim()) && (
               <button
                 type="button"
                 className="btn-secondary"
                 style={{ flex: '0 0 auto', color: 'var(--accent-menstrual)' }}
-                onClick={handleClearDay}
-                aria-label="Clear day log"
+                onClick={handleClearSymptoms}
+                disabled={saving}
+                aria-label="Clear symptoms only"
               >
                 <Trash2 size={16} />
-                Clear
+                Clear symptoms
               </button>
             )}
-            <button type="button" className="btn-primary" onClick={handleSave}>
-              Save check-in
+            <button type="button" className="btn-primary" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving…' : mode === 'vitals' ? 'Save vitals' : 'Save symptoms'}
             </button>
           </div>
         </div>

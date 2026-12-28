@@ -16,13 +16,12 @@ export function isPeriodFlow(flow: FlowIntensity): boolean {
 }
 
 /**
- * Group contiguous (or max 1-day gap) period logs into CycleSpans sorted chronologically.
+ * Group contiguous (or brief mid-period pause) period logs into CycleSpans sorted chronologically.
  */
-export function extractCycles(logs: DailyLog[]): CycleSpan[] {
-  const periodDates = logs
+export function extractCycles(logs: DailyLog[], periodEndedDates: Record<string, string> = {}): CycleSpan[] {
+  const periodDates = [...new Set(logs
     .filter((l) => isPeriodFlow(l.flow))
-    .map((l) => l.date)
-    .sort();
+    .map((l) => l.date))].sort();
 
   if (periodDates.length === 0) return [];
 
@@ -34,8 +33,10 @@ export function extractCycles(logs: DailyLog[]): CycleSpan[] {
   for (let i = 1; i < periodDates.length; i += 1) {
     const d = periodDates[i];
     const gap = diffDays(currentEnd, d);
-    // Allow up to a 1-day gap inside the same menstrual period; >= 3 days starts a new cycle.
-    if (gap <= 2) {
+    // Allow at most a 1-day gap inside the same menstrual bleed; >= 2 dry days starts a new logged span
+    // so logging a new period a few days later anchors predictions from the new logged date.
+    const explicitEnd = periodEndedDates[currentStart];
+    if (gap <= 2 && (!explicitEnd || d <= explicitEnd)) {
       currentEnd = d;
       dayCount += 1;
     } else {
@@ -108,15 +109,33 @@ export function computePrediction(
   settings: UserSettings,
   referenceDate: string = todayKey()
 ): CyclePrediction {
-  const cycles = extractCycles(logs);
+  // Forecasts are never cycle anchors. Only logs on or before the local reference date
+  // can establish the current cycle; imported future entries cannot reset today's counter.
+  const observedLogs = logs.filter((l) => l.date <= referenceDate);
+  const cycles = extractCycles(observedLogs, settings.periodEndedDates);
+  const maxCycleLen = settings.goal === 'perimenopause' ? 120 : 60;
 
   const validCycleLengths = cycles
     .map((c) => c.cycleLength)
-    .filter((len): len is number => len !== null && len >= 18 && len <= 60)
+    .filter((len): len is number => len !== null && len >= 18 && len <= maxCycleLen)
     .slice(-12);
 
-  const validPeriodLengths = cycles
-    .map((c) => c.periodLength)
+  // Exclude an unfinished ongoing period (e.g., user just logged Day 1 today) so it does
+  // not collapse averagePeriodLength to 1d before the period finishes.
+  const completedPeriodLengths = cycles
+    .filter((c) => {
+      if (c.cycleLength !== null) return true;
+      if (settings.periodEndedDates?.[c.startDate]) return true;
+      if (c.periodLength >= settings.defaultPeriodLength) return true;
+      return diffDays(c.startDate, referenceDate) >= Math.max(settings.defaultPeriodLength + 2, 8);
+    })
+    .map((c) => {
+      const explicitEnd = settings.periodEndedDates?.[c.startDate];
+      if (explicitEnd && explicitEnd >= c.startDate) {
+        return Math.max(c.periodLength, diffDays(c.startDate, explicitEnd) + 1);
+      }
+      return c.periodLength;
+    })
     .filter((len) => len >= 1 && len <= 12)
     .slice(-12);
 
@@ -125,16 +144,35 @@ export function computePrediction(
   const fallbackCycleMid = Math.round((configuredMin + configuredMax) / 2);
 
   const averageCycleLength = weightedAverage(validCycleLengths, fallbackCycleMid);
-  const averagePeriodLength = weightedAverage(validPeriodLengths, settings.defaultPeriodLength);
+  const averagePeriodLength = weightedAverage(completedPeriodLengths, settings.defaultPeriodLength);
   const cycleLengthStdDev = stdDev(validCycleLengths);
-  const isIrregular = cycleLengthStdDev >= 4 || (validCycleLengths.length >= 2 && Math.max(...validCycleLengths) - Math.min(...validCycleLengths) >= 8);
+  const isIrregular =
+    cycleLengthStdDev >= 4 ||
+    (validCycleLengths.length >= 2 &&
+      Math.max(...validCycleLengths) - Math.min(...validCycleLengths) >= 8);
 
-  if (settings.goal === 'track_pregnancy' && settings.pregnancyDueDate) {
-    const startEst = addDays(settings.pregnancyDueDate, -280);
-    const daysPregnant = Math.max(0, diffDays(startEst, referenceDate));
+  const completedWithLength = cycles.filter((c) => c.cycleLength !== null);
+  const previousCycle =
+    completedWithLength.length > 0 ? completedWithLength[completedWithLength.length - 1] : null;
+  const completedCycleCount = validCycleLengths.length;
+  const dataSource: CyclePrediction['dataSource'] =
+    completedCycleCount >= 1
+      ? 'user_history'
+      : cycles.length >= 1
+        ? 'user_partial'
+        : 'baseline';
+
+  const latestCycle = cycles[cycles.length - 1] ?? null;
+
+  if (settings.goal === 'track_pregnancy') {
+    const dueDate =
+      settings.pregnancyDueDate ||
+      (latestCycle ? addDays(latestCycle.startDate, 280) : undefined);
+    const startEst = dueDate ? addDays(dueDate, -280) : null;
+    const daysPregnant = startEst ? Math.max(0, diffDays(startEst, referenceDate)) : null;
     return {
       currentCycleStart: startEst,
-      currentCycleDay: daysPregnant + 1,
+      currentCycleDay: daysPregnant !== null ? daysPregnant + 1 : null,
       currentPhase: 'pregnancy',
       averageCycleLength,
       cycleLengthStdDev,
@@ -145,18 +183,26 @@ export function computePrediction(
       nextPeriodWindowMin: null,
       nextPeriodWindowMax: null,
       daysUntilNextPeriod: null,
+      isPeriodDelayed: false,
+      daysLate: 0,
+      currentPeriodDuration: null,
+      currentPeriodExpectedDuration: averagePeriodLength,
+      predictedCurrentPeriod: null,
+      previousCycle,
+      completedCycleCount,
+      dataSource,
+      cycleSpans: cycles,
       ovulationDate: null,
       ovulationConfirmedBy: 'estimate',
       fertileStart: null,
       fertileEnd: null,
       daysUntilOvulation: null,
       predictedFuturePeriods: [],
-      pregnancyWeek: Math.min(42, Math.floor(daysPregnant / 7)),
-      pregnancyDay: daysPregnant % 7,
+      pregnancyWeek: daysPregnant !== null ? Math.min(42, Math.floor(daysPregnant / 7)) : undefined,
+      pregnancyDay: daysPregnant !== null ? daysPregnant % 7 : undefined,
     };
   }
 
-  const latestCycle = cycles[cycles.length - 1] ?? null;
   if (!latestCycle) {
     return {
       currentCycleStart: null,
@@ -171,6 +217,15 @@ export function computePrediction(
       nextPeriodWindowMin: null,
       nextPeriodWindowMax: null,
       daysUntilNextPeriod: null,
+      isPeriodDelayed: false,
+      daysLate: 0,
+      currentPeriodDuration: null,
+      currentPeriodExpectedDuration: averagePeriodLength,
+      predictedCurrentPeriod: null,
+      previousCycle: null,
+      completedCycleCount: 0,
+      dataSource: 'baseline',
+      cycleSpans: [],
       ovulationDate: null,
       ovulationConfirmedBy: 'estimate',
       fertileStart: null,
@@ -183,36 +238,79 @@ export function computePrediction(
   const currentCycleStart = latestCycle.startDate;
   const currentCycleDay = Math.max(1, diffDays(currentCycleStart, referenceDate) + 1);
 
+  // Auto-mark remaining days ahead of the active period based on typical period length,
+  // unless the user explicitly ended this period early.
+  const explicitEndedDate = settings.periodEndedDates?.[currentCycleStart];
+  // A single short or incomplete historical bleed is too little evidence to
+  // shorten a newly started period. Keep the configured baseline until two
+  // periods are recorded; an explicit end for this period still takes priority.
+  const currentPeriodEstimate = completedPeriodLengths.length < 2
+    ? Math.max(averagePeriodLength, settings.defaultPeriodLength)
+    : averagePeriodLength;
+  let expectedCurrentPeriodEnd = addDays(
+    currentCycleStart,
+    Math.max(latestCycle.periodLength, currentPeriodEstimate) - 1
+  );
+  if (explicitEndedDate && explicitEndedDate >= currentCycleStart) {
+    expectedCurrentPeriodEnd =
+      explicitEndedDate >= latestCycle.periodEndDate ? explicitEndedDate : latestCycle.periodEndDate;
+  }
+  const currentPeriodExpectedDuration = Math.max(
+    1,
+    diffDays(currentCycleStart, expectedCurrentPeriodEnd) + 1
+  );
+  const predictedCurrentPeriod =
+    expectedCurrentPeriodEnd >= currentCycleStart
+      ? { start: currentCycleStart, end: expectedCurrentPeriodEnd }
+      : null;
+
+  const isInsideExpectedPeriod =
+    referenceDate >= currentCycleStart && referenceDate <= expectedCurrentPeriodEnd;
+  const currentPeriodDuration = isInsideExpectedPeriod
+    ? Math.max(latestCycle.periodLength, diffDays(currentCycleStart, referenceDate) + 1)
+    : explicitEndedDate && explicitEndedDate >= currentCycleStart
+      ? Math.max(latestCycle.periodLength, diffDays(currentCycleStart, explicitEndedDate) + 1)
+      : latestCycle.periodLength;
+
   // Baseline predicted next period
-  let nextPeriodStart = addDays(currentCycleStart, averageCycleLength);
+  let rawNextPeriodStart = addDays(currentCycleStart, averageCycleLength);
 
   // Check for BBT shift or positive LH test in current cycle
-  const bbtOvulation = detectBbtOvulation(logs, currentCycleStart);
-  const lhLog = logs
+  const bbtOvulation = detectBbtOvulation(observedLogs, currentCycleStart);
+  const lhLog = observedLogs
     .filter((l) => l.date >= currentCycleStart && l.ovulationTest === 'positive')
     .sort((a, b) => a.date.localeCompare(b.date))[0];
 
-  let ovulationDate: string;
+  let ovulationDate: string | null;
   let ovulationConfirmedBy: CyclePrediction['ovulationConfirmedBy'] = 'estimate';
 
   if (bbtOvulation) {
     ovulationDate = bbtOvulation;
     ovulationConfirmedBy = 'bbt_shift';
-    nextPeriodStart = addDays(ovulationDate, settings.lutealLength);
+    rawNextPeriodStart = addDays(ovulationDate, settings.lutealLength);
   } else if (lhLog) {
     ovulationDate = addDays(lhLog.date, 1);
     ovulationConfirmedBy = 'lh_test';
-    nextPeriodStart = addDays(ovulationDate, settings.lutealLength);
+    rawNextPeriodStart = addDays(ovulationDate, settings.lutealLength);
   } else {
-    ovulationDate = addDays(nextPeriodStart, -settings.lutealLength);
+    ovulationDate = addDays(rawNextPeriodStart, -settings.lutealLength);
   }
 
-  const fertileStart = addDays(ovulationDate, -5);
-  const fertileEnd = addDays(ovulationDate, 1);
+  let fertileStart: string | null = addDays(ovulationDate, -5);
+  let fertileEnd: string | null = addDays(ovulationDate, 1);
+  if (settings.hideFertilePredictions) {
+    ovulationDate = null;
+    fertileStart = null;
+    fertileEnd = null;
+  }
 
-  // If user is late relative to prediction, keep future predictions starting from today+1
-  const anchorStart = nextPeriodStart >= referenceDate ? nextPeriodStart : referenceDate;
-  const nextPeriodEnd = addDays(anchorStart, averagePeriodLength - 1);
+  const daysUntilRawNext = diffDays(referenceDate, rawNextPeriodStart);
+  const isPeriodDelayed = daysUntilRawNext < 0;
+  const daysLate = isPeriodDelayed ? Math.abs(daysUntilRawNext) : 0;
+
+  // When delayed, don't keep moving a 5-day predicted period onto tomorrow every day;
+  // show the delay on overdue days and project subsequent cycles from rawNextPeriodStart.
+  const nextPeriodEnd = addDays(rawNextPeriodStart, averagePeriodLength - 1);
   const rangeSpread = Math.max(0, configuredMax - configuredMin);
   let nextPeriodWindowMin: string;
   let nextPeriodWindowMax: string;
@@ -222,33 +320,36 @@ export function computePrediction(
     nextPeriodWindowMin = rawMin >= referenceDate ? rawMin : referenceDate;
     nextPeriodWindowMax = rawMax >= nextPeriodWindowMin ? rawMax : nextPeriodWindowMin;
   } else {
-    const band = Math.max(
-      1,
-      Math.min(6, Math.max(Math.ceil(cycleLengthStdDev), Math.ceil(rangeSpread / 2)))
-    );
-    nextPeriodWindowMin = addDays(anchorStart, -band);
-    nextPeriodWindowMax = addDays(anchorStart, band);
+    const band =
+      validCycleLengths.length >= 1
+        ? Math.max(1, Math.min(6, Math.ceil(cycleLengthStdDev)))
+        : Math.max(1, Math.min(6, Math.ceil(rangeSpread / 2)));
+    nextPeriodWindowMin = addDays(rawNextPeriodStart, -band);
+    nextPeriodWindowMax = addDays(rawNextPeriodStart, band);
   }
 
   const predictedFuturePeriods: Array<{ start: string; end: string }> = [];
-  for (let i = 0; i < 4; i += 1) {
-    const start = addDays(anchorStart, i * averageCycleLength);
+  const startOffset = isPeriodDelayed ? 1 : 0;
+  for (let i = startOffset; i < startOffset + 4; i += 1) {
+    const start = addDays(rawNextPeriodStart, i * averageCycleLength);
     const end = addDays(start, averagePeriodLength - 1);
-    predictedFuturePeriods.push({ start, end });
+    if (end >= referenceDate) {
+      predictedFuturePeriods.push({ start, end });
+    }
   }
 
-  let currentPhase: CyclePhase = 'follicular';
+  // Fertility is a window spanning more than one biological phase, not a phase.
+  // Keep the calendar's fertile-window flags separate. All non-bleeding phases are estimates.
+  let currentPhase: CyclePhase | null = null;
   const latestLoggedPeriodDay = isPeriodFlow(
-    logs.find((l) => l.date === referenceDate)?.flow ?? 'none'
+    observedLogs.find((l) => l.date === referenceDate)?.flow ?? 'none'
   );
-  if (latestLoggedPeriodDay || referenceDate <= latestCycle.periodEndDate) {
+  if (latestLoggedPeriodDay || isInsideExpectedPeriod) {
     currentPhase = 'menstrual';
-  } else if (referenceDate === ovulationDate) {
-    currentPhase = 'ovulation';
-  } else if (referenceDate >= fertileStart && referenceDate <= fertileEnd) {
-    currentPhase = 'fertile';
-  } else if (referenceDate > fertileEnd) {
-    currentPhase = 'luteal';
+  } else if (!settings.hideFertilePredictions && ovulationDate && referenceDate < rawNextPeriodStart) {
+    currentPhase = referenceDate === ovulationDate
+      ? 'ovulation'
+      : referenceDate < ovulationDate ? 'follicular' : 'luteal';
   }
 
   return {
@@ -259,16 +360,25 @@ export function computePrediction(
     cycleLengthStdDev,
     averagePeriodLength,
     isIrregular,
-    nextPeriodStart: anchorStart,
+    nextPeriodStart: rawNextPeriodStart,
     nextPeriodEnd,
     nextPeriodWindowMin,
     nextPeriodWindowMax,
-    daysUntilNextPeriod: diffDays(referenceDate, anchorStart),
+    daysUntilNextPeriod: daysUntilRawNext,
+    isPeriodDelayed,
+    daysLate,
+    currentPeriodDuration,
+    currentPeriodExpectedDuration,
+    predictedCurrentPeriod,
+    previousCycle,
+    completedCycleCount,
+    dataSource,
+    cycleSpans: cycles,
     ovulationDate,
     ovulationConfirmedBy,
     fertileStart,
     fertileEnd,
-    daysUntilOvulation: diffDays(referenceDate, ovulationDate),
+    daysUntilOvulation: ovulationDate ? diffDays(referenceDate, ovulationDate) : null,
     predictedFuturePeriods,
   };
 }
@@ -276,43 +386,118 @@ export function computePrediction(
 export function buildDaySummary(
   dateKey: string,
   logMap: Map<string, DailyLog>,
-  prediction: CyclePrediction
+  prediction: CyclePrediction,
+  referenceDate: string = todayKey()
 ): DaySummary {
   const log = logMap.get(dateKey);
-  const isLoggedPeriod = log ? isPeriodFlow(log.flow) : false;
+  const explicitLoggedPeriod = log ? isPeriodFlow(log.flow) : false;
   const isSpotting = log ? log.flow === 'spotting' : false;
 
-  const isPredictedPeriod =
-    !isLoggedPeriod &&
-    prediction.predictedFuturePeriods.some((p) => dateKey >= p.start && dateKey <= p.end);
+  const inPredictedCurrent =
+    Boolean(prediction.predictedCurrentPeriod) &&
+    dateKey >= (prediction.predictedCurrentPeriod as { start: string; end: string }).start &&
+    dateKey <= (prediction.predictedCurrentPeriod as { start: string; end: string }).end;
 
-  const isOvulation = prediction.ovulationDate === dateKey;
-  const isFertile =
+  // Once Day 1 is logged, flow continues automatically for elapsed days up to referenceDate
+  // until the period ends (or reaches typical length); days strictly ahead (> referenceDate)
+  // appear as predicted red circles.
+  const isAutoRunningPeriod = !explicitLoggedPeriod && inPredictedCurrent && dateKey <= referenceDate;
+  const isLoggedPeriod = explicitLoggedPeriod || isAutoRunningPeriod;
+
+  const inPredictedFutureList = prediction.predictedFuturePeriods.some(
+    (p) => dateKey >= p.start && dateKey <= p.end
+  );
+
+  // Also project predicted periods dynamically when browsing months/years ahead in CalendarView
+  let inExtrapolatedFuturePeriod = false;
+  let futureCycleOvulDate: string | null = null;
+  if (prediction.nextPeriodStart && dateKey >= prediction.nextPeriodStart && prediction.averageCycleLength > 0) {
+    const daysSinceNext = diffDays(prediction.nextPeriodStart, dateKey);
+    const futureIdx = Math.floor(daysSinceNext / prediction.averageCycleLength);
+    const futureCycleStart = addDays(
+      prediction.nextPeriodStart,
+      futureIdx * prediction.averageCycleLength
+    );
+    const futureCycleEnd = addDays(futureCycleStart, prediction.averagePeriodLength - 1);
+    if (futureIdx >= 1 || !prediction.isPeriodDelayed) {
+      inExtrapolatedFuturePeriod =
+        dateKey >= futureCycleStart && dateKey <= futureCycleEnd && dateKey >= referenceDate;
+    }
+    if (prediction.ovulationDate !== null || prediction.fertileStart !== null) {
+      futureCycleOvulDate = addDays(
+        futureCycleStart,
+        Math.max(8, prediction.averageCycleLength - 14)
+      );
+    }
+  }
+
+  const isPredictedPeriod =
+    !isLoggedPeriod && (inPredictedCurrent || inPredictedFutureList || inExtrapolatedFuturePeriod);
+
+  const isDelayedPeriod =
+    !isLoggedPeriod &&
+    !isPredictedPeriod &&
+    prediction.isPeriodDelayed &&
+    Boolean(prediction.nextPeriodStart) &&
+    dateKey >= (prediction.nextPeriodStart as string) &&
+    dateKey <= referenceDate;
+
+  // Check current cycle first, then extrapolated future cycles, then historical cycles
+  let isOvulation = prediction.ovulationDate === dateKey;
+  let isFertile =
     Boolean(prediction.fertileStart && prediction.fertileEnd) &&
     dateKey >= (prediction.fertileStart as string) &&
     dateKey <= (prediction.fertileEnd as string);
 
+  if (!isOvulation && !isFertile && futureCycleOvulDate) {
+    const fStart = addDays(futureCycleOvulDate, -5);
+    const fEnd = addDays(futureCycleOvulDate, 1);
+    isOvulation = dateKey === futureCycleOvulDate;
+    isFertile = dateKey >= fStart && dateKey <= fEnd;
+  }
+
+  let cycleDay: number | null = null;
+  let matchingHistoricalCycle: CycleSpan | undefined;
+
+  if (prediction.currentCycleStart && dateKey >= prediction.currentCycleStart) {
+    cycleDay = diffDays(prediction.currentCycleStart, dateKey) + 1;
+  } else if (prediction.cycleSpans.length > 0) {
+    matchingHistoricalCycle = [...prediction.cycleSpans]
+      .reverse()
+      .find((c) => c.startDate <= dateKey);
+    if (matchingHistoricalCycle) {
+      cycleDay = diffDays(matchingHistoricalCycle.startDate, dateKey) + 1;
+      if (prediction.ovulationDate !== null || prediction.fertileStart !== null) {
+        const spanLen = matchingHistoricalCycle.cycleLength ?? prediction.averageCycleLength;
+        const ovulDate = addDays(matchingHistoricalCycle.startDate, Math.max(8, spanLen - 14));
+        const fStart = addDays(ovulDate, -5);
+        const fEnd = addDays(ovulDate, 1);
+        isOvulation = dateKey === ovulDate;
+        isFertile = dateKey >= fStart && dateKey <= fEnd;
+      }
+    }
+  }
+
   let phase: CyclePhase | null = null;
   if (prediction.currentPhase === 'pregnancy') {
     phase = 'pregnancy';
+  } else if (dateKey === referenceDate) {
+    phase = prediction.currentPhase;
   } else if (isLoggedPeriod || isPredictedPeriod) {
     phase = 'menstrual';
   } else if (isOvulation) {
     phase = 'ovulation';
-  } else if (isFertile) {
-    phase = 'fertile';
   } else if (prediction.currentCycleStart && dateKey >= prediction.currentCycleStart) {
-    if (prediction.ovulationDate && dateKey > prediction.ovulationDate) {
-      phase = 'luteal';
-    } else {
-      phase = 'follicular';
+    const phaseOvulation = futureCycleOvulDate || prediction.ovulationDate;
+    // Don't imply a phase once the next period was expected without a new logged start.
+    if (phaseOvulation && (dateKey > referenceDate || !prediction.nextPeriodStart || dateKey < prediction.nextPeriodStart)) {
+      phase = dateKey > phaseOvulation ? 'luteal' : 'follicular';
     }
+  } else if (matchingHistoricalCycle && prediction.ovulationDate !== null) {
+    const spanLen = matchingHistoricalCycle.cycleLength ?? prediction.averageCycleLength;
+    const ovulDay = Math.max(8, spanLen - 14);
+    phase = cycleDay !== null && cycleDay > ovulDay + 1 ? 'luteal' : 'follicular';
   }
-
-  const cycleDay =
-    prediction.currentCycleStart && dateKey >= prediction.currentCycleStart
-      ? diffDays(prediction.currentCycleStart, dateKey) + 1
-      : null;
 
   return {
     date: dateKey,
@@ -321,6 +506,7 @@ export function buildDaySummary(
     isLoggedPeriod,
     isSpotting,
     isPredictedPeriod,
+    isDelayedPeriod,
     isFertile,
     isOvulation,
     phase,
@@ -333,11 +519,11 @@ export function computeTopSymptomsByPhase(
   prediction: CyclePrediction
 ): Array<{ symptom: string; count: number; topPhase: string }> {
   const counts = new Map<string, { total: number; phases: Record<string, number> }>();
-  const cycles = extractCycles(logs);
+  const cycles = prediction.cycleSpans;
 
   for (const log of logs) {
     if (log.symptoms.length === 0) continue;
-    let phaseLabel = 'Follicular';
+    let phaseLabel = 'Unknown';
     if (isPeriodFlow(log.flow)) {
       phaseLabel = 'Menstrual';
     } else {
@@ -347,8 +533,9 @@ export function computeTopSymptomsByPhase(
         const day = diffDays(cycle.startDate, log.date) + 1;
         const estLen = cycle.cycleLength ?? prediction.averageCycleLength;
         const ovulDay = Math.max(8, estLen - 14);
-        if (day >= ovulDay - 5 && day <= ovulDay + 1) phaseLabel = 'Fertile';
-        else if (day > ovulDay + 1) phaseLabel = 'Luteal';
+        if (day === ovulDay + 1) phaseLabel = 'Ovulation (estimated)';
+        else if (day > ovulDay + 1) phaseLabel = 'Luteal (estimated)';
+        else phaseLabel = 'Follicular (estimated)';
       }
     }
 

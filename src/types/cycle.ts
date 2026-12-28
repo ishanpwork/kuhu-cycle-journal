@@ -80,6 +80,13 @@ export interface CycleSpan {
   periodLength: number;
 }
 
+export type TodaySectionId = 'ticker' | 'hero' | 'strip' | 'whisper' | 'checkin';
+
+export interface TodayLayoutConfig {
+  order: TodaySectionId[];
+  hidden: TodaySectionId[];
+}
+
 export interface UserSettings {
   displayName: string;
   customNote?: string;
@@ -105,6 +112,10 @@ export interface UserSettings {
   careCircle?: CareCircleConfig;
   careCirclePromptCompleted?: boolean;
   careCircleGapSnoozedUntil?: string;
+  /** Maps cycle startDate (YYYY-MM-DD) -> inclusive last bleeding date when ended early */
+  periodEndedDates?: Record<string, string>;
+  /** Optional toggle (e.g. hormonal birth control) to hide fertile/ovulation markers */
+  hideFertilePredictions?: boolean;
   /** User-added custom symptom, mood, trigger, or activity labels */
   customSymptoms?: string[];
   customMoods?: string[];
@@ -117,6 +128,8 @@ export interface UserSettings {
   sleepGoalHours?: number;
   /** Symptom-checker background imported from Flo or user profile */
   healthProfile?: HealthProfileAssessment;
+  /** Custom ordering & visibility of Today screen sections */
+  todayLayout?: TodayLayoutConfig;
 }
 
 export interface CyclePrediction {
@@ -132,6 +145,15 @@ export interface CyclePrediction {
   nextPeriodWindowMin: string | null;
   nextPeriodWindowMax: string | null;
   daysUntilNextPeriod: number | null;
+  isPeriodDelayed: boolean;
+  daysLate: number;
+  currentPeriodDuration: number | null;
+  currentPeriodExpectedDuration: number;
+  predictedCurrentPeriod: { start: string; end: string } | null;
+  previousCycle: CycleSpan | null;
+  completedCycleCount: number;
+  dataSource: 'user_history' | 'user_partial' | 'baseline';
+  cycleSpans: CycleSpan[];
   ovulationDate: string | null;
   ovulationConfirmedBy: 'estimate' | 'lh_test' | 'bbt_shift';
   fertileStart: string | null;
@@ -149,6 +171,7 @@ export interface DaySummary {
   isLoggedPeriod: boolean;
   isSpotting: boolean;
   isPredictedPeriod: boolean;
+  isDelayedPeriod: boolean;
   isFertile: boolean;
   isOvulation: boolean;
   phase: CyclePhase | null;

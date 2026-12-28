@@ -26,7 +26,7 @@ import {
   pushCareSnapshotToRelay,
   revokeCareCircleOnRelay,
 } from '../lib/careCircle';
-import { parseFloOrBackupFiles } from '../lib/floImport';
+import { parseCycleExportFiles } from '../lib/cycleImport';
 import { getGeminiProxyUrl, isGeminiAvailable } from '../lib/geminiAi';
 import { createEmptyLog, exportSafeBackupToDevice, hashPin } from '../lib/storage';
 import { formatShortDate, todayKey } from '../lib/dates';
@@ -135,11 +135,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const payloads = await Promise.all(
         fileList.map(async (f) => ({ name: f.name, text: await f.text() }))
       );
-      const result = parseFloOrBackupFiles(payloads, settings);
+      const result = parseCycleExportFiles(payloads, settings);
       await onImportBackup(result.backup);
       const sourceLabel =
-        result.sourceKind === 'flo_json'
-          ? 'Flo JSON export'
+        result.sourceKind === 'cycle_json'
+          ? 'Flo / Cycle JSON export'
           : result.sourceKind === 'flo_text'
             ? 'Flo text summary'
             : result.sourceKind === 'csv'
@@ -586,10 +586,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span className="accordion-title">Kuhu AI (Gemini)</span>
               <span className="accordion-sub">
                 {settings.geminiApiKey
-                  ? 'Custom Gemini key active'
+                  ? 'Your Gemini key is active'
                   : isGeminiAvailable(settings.geminiApiKey)
-                    ? 'Gemini 2.5 Flash · Active'
-                    : 'Offline smart parser only'}
+                    ? 'Self-hosted proxy active'
+                    : 'Off until you add a key'}
               </span>
             </span>
           </span>
@@ -599,9 +599,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {openSection === 'ai' && (
           <div className="accordion-body">
             <p className="section-sub" style={{ marginBottom: 10 }}>
-              {getGeminiProxyUrl()
-                ? 'Gemini proxy is active (de-identified cycle context only). You can also override with your own Google AI Studio key below.'
-                : 'Paste a free key from Google AI Studio. Key stays strictly in your iPhone’s local storage; prompts send only anonymous cycle phase & symptoms.'}
+              {'Kuhu AI is optional and needs your own free key from Google AI Studio. Without a key the app still works fully: tracking, predictions, imports and the offline check-in parser all run on your device. The key is stored only in this browser and is left out of exported backups. Prompts send only anonymous cycle phase and symptoms.'}
             </p>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -902,6 +900,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 }
               />
             </div>
+
+            {settings.goal !== 'track_pregnancy' && (
+              <button
+                type="button"
+                className={`chip ${settings.hideFertilePredictions ? 'active fertile' : ''}`}
+                style={{
+                  justifyContent: 'space-between',
+                  display: 'flex',
+                  width: '100%',
+                  marginTop: 12,
+                  padding: '11px 14px',
+                  gap: 12,
+                  textAlign: 'left',
+                  borderRadius: '16px',
+                }}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    hideFertilePredictions: !settings.hideFertilePredictions,
+                  })
+                }
+              >
+                <span>Hide fertile &amp; ovulation predictions (e.g. on pill)</span>
+                <strong style={{ flexShrink: 0 }}>
+                  {settings.hideFertilePredictions ? 'On' : 'Off'}
+                </strong>
+              </button>
+            )}
           </div>
         )}
       </section>

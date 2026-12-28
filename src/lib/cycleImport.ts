@@ -23,7 +23,7 @@ import {
  * 2. Flo Health GDPR / privacy export JSON (operationalData + pointEventsManualData + symptomCheckerData)
  *    and operational_data / point_events JSON schemas
  * 3. Flo plain-text cycles/manual events summary (fallback if JSON is absent)
- * 4. Flo / period-tracker CSV exports (date, flow/period, symptoms, mood, bbt, weight, water, notes)
+ * 4. Period-tracker CSV exports (date, flow/period, symptoms, mood, bbt, weight, water, notes)
  * 5. Apple Health export.xml
  */
 
@@ -120,6 +120,12 @@ function normalizeDateKey(raw: unknown): string | null {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Flo exports legacy cycles/events from other timezones as "YYYY-MM-DD 18:30:00(.0)" or
+ * "YYYY-MM-DD 19:30:00(.0)" when local midnight was converted to the export timezone.
+ * Round space-separated midnight-offset timestamps (HH >= 12, MM in {00, 30}, SS == 00)
+ * forward to the intended local calendar date without shifting exact daytime logs.
+ */
 function normalizeFloDateKey(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -136,7 +142,7 @@ function normalizeFloDateKey(raw: unknown): string | null {
   return normalizeDateKey(trimmed);
 }
 
-function mapFloFlow(raw: unknown, useFloScale = false): FlowIntensity {
+function mapImportedFlow(raw: unknown, useFloScale = false): FlowIntensity {
   if (typeof raw === 'number') {
     if (useFloScale) {
       if (raw === 1) return 'light';
@@ -164,7 +170,7 @@ function mapFloFlow(raw: unknown, useFloScale = false): FlowIntensity {
   return 'medium';
 }
 
-function mapFloDischarge(raw: string): DischargeType {
+function mapImportedDischarge(raw: string): DischargeType {
   const s = raw.toLowerCase();
   if (s.includes('egg')) return 'egg_white';
   if (s.includes('water')) return 'watery';
@@ -225,7 +231,10 @@ function ingestEventRecord(
   const subKey = toSnakeKey(subRaw);
 
   if (cat.includes('symptom')) {
-    const mapped = SYMPTOM_MAP[subKey] ?? formatReadableLabel(subRaw);
+    const mapped =
+      SYMPTOM_MAP[subKey] ??
+      SYMPTOM_MAP[subKey === 'abdominal_pain' ? 'abdominal_pain' : ''] ??
+      formatReadableLabel(subRaw);
     if (mapped) {
       pushUnique(entry.symptoms, mapped);
       if (!(SYMPTOM_OPTIONS as readonly string[]).includes(mapped)) {
@@ -259,13 +268,13 @@ function ingestEventRecord(
       }
     }
   } else if (cat.includes('menstru') || cat === 'period') {
-    const flow = mapFloFlow(subKey || props.value);
+    const flow = mapImportedFlow(subKey || props.value);
     if (flow !== 'none') entry.flow = flow;
   } else if (cat.includes('fluid') || cat.includes('mucus') || cat.includes('discharge')) {
     if (subKey === 'spotting') {
       if (entry.flow === 'none') entry.flow = 'spotting';
     } else {
-      const d = mapFloDischarge(subKey);
+      const d = mapImportedDischarge(subKey);
       if (d !== 'none') entry.discharge = d;
     }
   } else if (cat.includes('bbt') || cat.includes('temperature')) {
@@ -305,7 +314,7 @@ function ingestEventRecord(
   }
 }
 
-function ingestFloExportObject(
+function ingestCycleExportObject(
   root: Record<string, unknown>,
   logMap: Map<string, DailyLog>,
   settingsPatch: Partial<UserSettings>,
@@ -323,6 +332,7 @@ function ingestFloExportObject(
       : root;
   const isFloCamelSchema = Boolean(root.operationalData || root.pointEventsManualData);
 
+  // Preferences (object or Flo array with stringified JSON)
   const prefsRaw = op.preferences ?? root.preferences;
   const prefRow = Array.isArray(prefsRaw)
     ? (prefsRaw[0] as Record<string, unknown> | undefined)
@@ -335,6 +345,7 @@ function ingestFloExportObject(
     if (periodLen >= 1 && periodLen <= 12) settingsPatch.defaultPeriodLength = Math.round(periodLen);
   }
 
+  // Profile baselines (Flo operationalData.profiles[])
   const profilesRaw = op.profiles ?? root.profiles;
   const profileRow = Array.isArray(profilesRaw)
     ? (profilesRaw[0] as Record<string, unknown> | undefined)
@@ -373,6 +384,7 @@ function ingestFloExportObject(
     }
   }
 
+  // Symptom Checker background (Flo symptomCheckerData)
   const checkerRaw = root.symptomCheckerData ?? root.symptom_checker_data;
   if (checkerRaw && typeof checkerRaw === 'object') {
     const checker = checkerRaw as Record<string, unknown>;
@@ -419,6 +431,7 @@ function ingestFloExportObject(
     }
   }
 
+  // 1. Cycles array
   const cyclesRaw = (op.cycles ?? root.cycles) as Array<Record<string, unknown>> | undefined;
   if (Array.isArray(cyclesRaw)) {
     for (const c of cyclesRaw) {
@@ -442,7 +455,7 @@ function ingestFloExportObject(
         const rawVal = intensityMap
           ? intensityMap[String(dayOffset)] ?? intensityMap[String(dayOffset + 1)] ?? intensityMap[cursor]
           : undefined;
-        const mapped = rawVal !== undefined ? mapFloFlow(rawVal, useFloScale) : 'medium';
+        const mapped = rawVal !== undefined ? mapImportedFlow(rawVal, useFloScale) : 'medium';
         if (mapped !== 'none') entry.flow = mapped;
         cursor = addDays(cursor, 1);
         dayOffset += 1;
@@ -458,6 +471,7 @@ function ingestFloExportObject(
     }
   }
 
+  // 2. Point events (Flo pointEventsManualData.point_events_manual_v2 OR operational_data.point_events)
   const manualSection =
     root.pointEventsManualData && typeof root.pointEventsManualData === 'object'
       ? (root.pointEventsManualData as Record<string, unknown>)
@@ -475,10 +489,18 @@ function ingestFloExportObject(
       if (!date) continue;
       const entry = getOrCreate(logMap, date);
       const props = parseJsonRecord(ev.properties) ?? {};
-      ingestEventRecord(entry, ev.category, ev.subcategory, props, ev.value, customBuckets);
+      ingestEventRecord(
+        entry,
+        ev.category,
+        ev.subcategory,
+        props,
+        ev.value,
+        customBuckets
+      );
     }
   }
 
+  // 3. Notes array (date, text / note)
   const notesRaw = (op.notes ?? root.notes) as Array<Record<string, unknown>> | undefined;
   if (Array.isArray(notesRaw)) {
     for (const n of notesRaw) {
@@ -555,11 +577,12 @@ function ingestFloCyclesTextSummary(
         const dayMatch = line.match(/^Day\s+(\d+):\s*intensity:\s*(.+)$/i);
         if (dayMatch) {
           const idx = Number(dayMatch[1]);
-          const mapped = mapFloFlow(dayMatch[2], true);
+          const mapped = mapImportedFlow(dayMatch[2], true);
           if (mapped !== 'none') currentIntensities[idx] = mapped;
         }
       }
     } else {
+      // Example: "48 - 2020-11-07 18:30:00 - 2020-11-07 18:30:00 - HeartRate - HeartRateSeries - percentile_5=60.9"
       const m = line.match(
         /^\d+\s*-\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s*-\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*-\s*([^-]+?)\s*-\s*([^-]*?)\s*-\s*(.*)$/
       );
@@ -617,9 +640,9 @@ function parseCsvLines(csvText: string): Array<Record<string, string>> {
   });
 }
 
-export interface FloImportResult {
+export interface CycleImportResult {
   backup: AppBackup;
-  sourceKind: 'flow_backup' | 'flo_json' | 'csv' | 'apple_health_xml' | 'flo_text';
+  sourceKind: 'kuhu_backup' | 'cycle_json' | 'csv' | 'apple_health_xml' | 'flo_text';
   importedDays: number;
 }
 
@@ -680,7 +703,7 @@ function ingestAppleHealthXml(rawXml: string, logMap: Map<string, DailyLog>): vo
       }
     } else if (recType === 'HKCategoryTypeIdentifierCervicalMucusQuality') {
       const val = (attrs.value ?? '').toLowerCase();
-      const mapped = mapFloDischarge(val);
+      const mapped = mapImportedDischarge(val);
       if (mapped !== 'none') {
         const entry = getOrCreate(logMap, dateKey);
         entry.discharge = mapped;
@@ -752,12 +775,13 @@ function deriveImportedCycleSettings(
   };
 }
 
-export function parseFloOrBackupText(
+export function parseCycleExportText(
   rawText: string,
   currentSettings: UserSettings = DEFAULT_SETTINGS
-): FloImportResult {
+): CycleImportResult {
   const trimmed = rawText.trim();
 
+  // Apple Health export.xml path
   if (
     trimmed.startsWith('<') &&
     (trimmed.includes('<HealthData') ||
@@ -789,9 +813,11 @@ export function parseFloOrBackupText(
     activities: new Set<string>(),
   };
 
+  // JSON path
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     const parsed = JSON.parse(trimmed) as unknown;
 
+    // 1. Native Kuhu AppBackup
     if (
       parsed &&
       typeof parsed === 'object' &&
@@ -802,7 +828,7 @@ export function parseFloOrBackupText(
       const b = parsed as AppBackup;
       const normalizedLogs = b.logs.map(normalizeDailyLog);
       return {
-        sourceKind: 'flow_backup',
+        sourceKind: 'kuhu_backup',
         importedDays: normalizedLogs.length,
         backup: {
           version: 1,
@@ -813,12 +839,18 @@ export function parseFloOrBackupText(
       };
     }
 
+    // 2. External / Flo cycle JSON export (object or array of objects)
     const logMap = new Map<string, DailyLog>();
     const settingsPatch: Partial<UserSettings> = {};
     const items = Array.isArray(parsed) ? parsed : [parsed];
     for (const item of items) {
       if (item && typeof item === 'object') {
-        ingestFloExportObject(item as Record<string, unknown>, logMap, settingsPatch, customBuckets);
+        ingestCycleExportObject(
+          item as Record<string, unknown>,
+          logMap,
+          settingsPatch,
+          customBuckets
+        );
       }
     }
 
@@ -827,7 +859,7 @@ export function parseFloOrBackupText(
       throw new Error('No cycle or symptom dates found in this JSON file.');
     }
     return {
-      sourceKind: 'flo_json',
+      sourceKind: 'cycle_json',
       importedDays: logs.length,
       backup: {
         version: 1,
@@ -838,6 +870,7 @@ export function parseFloOrBackupText(
     };
   }
 
+  // 3. Flo plain-text cycles summary fallback
   if (isFloCyclesTextSummary(trimmed)) {
     const logMap = new Map<string, DailyLog>();
     ingestFloCyclesTextSummary(trimmed, logMap, customBuckets);
@@ -863,6 +896,7 @@ export function parseFloOrBackupText(
     );
   }
 
+  // 4. CSV path
   const rows = parseCsvLines(trimmed);
   if (rows.length === 0) {
     throw new Error('File is empty or not a supported JSON, CSV, XML, or Flo export file.');
@@ -878,7 +912,7 @@ export function parseFloOrBackupText(
 
     const flowRaw = row.flow ?? row.period ?? row.menstruation ?? row.bleeding;
     if (flowRaw) {
-      const mapped = mapFloFlow(flowRaw);
+      const mapped = mapImportedFlow(flowRaw);
       if (mapped !== 'none') entry.flow = mapped;
     }
 
@@ -964,24 +998,28 @@ export function parseFloOrBackupText(
   };
 }
 
-export function parseFloOrBackupFiles(
+/**
+ * Multi-file entry point so users can select all Flo export files at once
+ * (JSON + cycles summary .txt + account summary .txt + 0-byte notes.txt).
+ * Prefers the canonical JSON file when present so cycles aren't double-counted.
+ */
+export function parseCycleExportFiles(
   files: Array<{ name: string; text: string }>,
   currentSettings: UserSettings = DEFAULT_SETTINGS
-): FloImportResult {
+): CycleImportResult {
   const nonEmpty = files
     .map((f) => ({ name: f.name, trimmed: f.text.trim() }))
     .filter((f) => f.trimmed.length > 0);
 
   if (nonEmpty.length === 0) {
-    throw new Error(
-      'All selected files are empty (for example, a 0-byte notes.txt). Please include your main Flo .json file.'
-    );
+    throw new Error('All selected files are empty (for example, a 0-byte notes.txt). Please include your main Flo .json file.');
   }
 
   if (nonEmpty.length === 1) {
-    return parseFloOrBackupText(nonEmpty[0].trimmed, currentSettings);
+    return parseCycleExportText(nonEmpty[0].trimmed, currentSettings);
   }
 
+  // Prefer JSON or XML files over companion .txt summary files
   const primary =
     nonEmpty.find((f) => f.trimmed.startsWith('{') || f.trimmed.startsWith('[')) ??
     nonEmpty.find((f) => f.trimmed.startsWith('<')) ??
@@ -989,8 +1027,10 @@ export function parseFloOrBackupFiles(
     nonEmpty.find((f) => !isFloAccountSummaryText(f.trimmed));
 
   if (!primary) {
-    throw new Error('Only summary or empty files were found. Please include your main Flo .json file.');
+    throw new Error(
+      'Only summary or empty files were found. Please include your main Flo .json file.'
+    );
   }
 
-  return parseFloOrBackupText(primary.trimmed, currentSettings);
+  return parseCycleExportText(primary.trimmed, currentSettings);
 }

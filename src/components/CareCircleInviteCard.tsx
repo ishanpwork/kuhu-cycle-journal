@@ -30,7 +30,7 @@ export const CareCircleInviteCard: React.FC<CareCircleInviteCardProps> = ({
     const baseHref =
       typeof window !== 'undefined'
         ? `${window.location.origin}${window.location.pathname}`
-        : 'https://ishanpwork.github.io/kuhu/';
+        : 'https://ishanpwork.github.io/kuhu-cycle-journal/';
 
     void buildCareShareUrl(baseHref, careCircle, prediction, logs, settings).then((url) => {
       if (active) setShareUrl(url);

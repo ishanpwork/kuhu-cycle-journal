@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, HeartHandshake, Lock, Minus, Plus, Smartphone, Sparkles, Upload } from 'lucide-react';
 import { addDays, formatDateRangeNoYear, formatShortDate, todayKey } from '../lib/dates';
 import { computePrediction } from '../lib/predictions';
-import { parseFloOrBackupFiles } from '../lib/floImport';
+import { parseCycleExportFiles } from '../lib/cycleImport';
 import { createCareCircleConfig } from '../lib/careCircle';
 import { createEmptyLog, hashPin } from '../lib/storage';
 import { CycleRangePicker } from './CycleRangePicker';
@@ -23,6 +23,7 @@ interface OnboardingFlowProps {
   initialSettings: UserSettings;
   onComplete: (nextSettings: UserSettings, initialLogs: DailyLog[]) => Promise<void>;
   onImportBackup: (backup: AppBackup) => Promise<void>;
+  onTryDemo?: () => Promise<void>;
 }
 
 const GOAL_CARDS: Array<{ id: UserGoal; title: string; subtitle: string }> = [
@@ -52,6 +53,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialSettings,
   onComplete,
   onImportBackup,
+  onTryDemo,
 }) => {
   const [step, setStep] = useState<number>(0);
   const [displayName, setDisplayName] = useState(
@@ -179,7 +181,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       const payloads = await Promise.all(
         fileList.map(async (f) => ({ name: f.name, text: await f.text() }))
       );
-      const result = parseFloOrBackupFiles(payloads, initialSettings);
+      const result = parseCycleExportFiles(payloads, initialSettings);
       await onImportBackup(result.backup);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not read those backup files.');
@@ -258,13 +260,32 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 Let&apos;s set it up
                 <ArrowRight size={17} />
               </button>
+              {onTryDemo && (
+                <button
+                  type="button"
+                  className="btn-celestial-ghost"
+                  disabled={submitting}
+                  onClick={async () => {
+                    if (submitting) return;
+                    setSubmitting(true);
+                    try {
+                      await onTryDemo();
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={16} />
+                  Preview with sample data
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-celestial-ghost"
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload size={16} />
-                Import Flo / Apple Health
+                Import Cycle Data / Apple Health
               </button>
               <input
                 ref={fileInputRef}
@@ -310,7 +331,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             {goal === 'track_pregnancy' && (
               <div className="onboarding-card-box">
                 <label className="onboarding-label" htmlFor="onboard-due-date">
-                  Estimated due date (optional)
+                  Estimated due date
                 </label>
                 <input
                   id="onboard-due-date"
@@ -318,6 +339,19 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   className="onboarding-input"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
+                />
+                <label className="onboarding-label" htmlFor="onboard-lmp-date" style={{ marginTop: 10 }}>
+                  Or first day of last period (calculates due date)
+                </label>
+                <input
+                  id="onboard-lmp-date"
+                  type="date"
+                  max={today}
+                  className="onboarding-input"
+                  value={dueDate ? addDays(dueDate, -280) : ''}
+                  onChange={(e) =>
+                    setDueDate(e.target.value ? addDays(e.target.value, 280) : '')
+                  }
                 />
               </div>
             )}

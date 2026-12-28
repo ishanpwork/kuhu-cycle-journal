@@ -151,7 +151,7 @@ export async function replaceAllData(backup: AppBackup): Promise<void> {
 }
 
 /**
- * Safely merges an imported Flo JSON / CSV / backup into existing logs without losing
+ * Safely merges an imported cycle JSON / CSV / backup into existing logs without losing
  * days logged in Kuhu while waiting for an export, and preserves PIN/API key settings.
  */
 export function mergeImportedBackup(
@@ -203,6 +203,10 @@ export function mergeImportedBackup(
     });
   }
 
+  const adoptIncomingCycleRange =
+    !currentSettings.cycleLengthRangeConfigured &&
+    Boolean(incoming.settings.cycleLengthRangeConfigured);
+
   const mergeLists = (a?: string[], b?: string[]): string[] | undefined => {
     const combined = Array.from(new Set([...(a ?? []), ...(b ?? [])]));
     return combined.length > 0 ? combined : undefined;
@@ -226,6 +230,21 @@ export function mergeImportedBackup(
       customActivities: mergeLists(
         incoming.settings.customActivities,
         currentSettings.customActivities
+      ),
+      defaultCycleLength: adoptIncomingCycleRange
+        ? incoming.settings.defaultCycleLength
+        : currentSettings.defaultCycleLength || incoming.settings.defaultCycleLength,
+      cycleLengthMin: adoptIncomingCycleRange
+        ? incoming.settings.cycleLengthMin
+        : currentSettings.cycleLengthMin ?? incoming.settings.cycleLengthMin,
+      cycleLengthMax: adoptIncomingCycleRange
+        ? incoming.settings.cycleLengthMax
+        : currentSettings.cycleLengthMax ?? incoming.settings.cycleLengthMax,
+      defaultPeriodLength: adoptIncomingCycleRange
+        ? incoming.settings.defaultPeriodLength
+        : currentSettings.defaultPeriodLength || incoming.settings.defaultPeriodLength,
+      cycleLengthRangeConfigured: Boolean(
+        currentSettings.cycleLengthRangeConfigured || incoming.settings.cycleLengthRangeConfigured
       ),
       onboardingCompleted: true,
     },

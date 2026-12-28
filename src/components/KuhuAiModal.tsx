@@ -37,11 +37,11 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
   onOpenProfile,
   onClose,
 }) => {
-  const [mode, setMode] = useState<'ask' | 'smart_log'>('ask');
+  const aiReady = isGeminiAvailable(settings.geminiApiKey);
+  const [mode, setMode] = useState<'ask' | 'smart_log'>(() => (aiReady ? 'ask' : 'smart_log'));
   const [query, setQuery] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
   const [parsedPreview, setParsedPreview] = useState<DailyLog | null>(null);
-  const aiReady = isGeminiAvailable(settings.geminiApiKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,7 +99,7 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
                 Ask Kuhu AI
               </h2>
               <p className="section-sub">
-                {aiReady ? 'Gemini 2.5 Flash · De-identified' : 'Offline smart parser ready'}
+                {aiReady ? 'Gemini Flash · De-identified' : 'Offline smart parser ready'}
               </p>
             </div>
           </div>

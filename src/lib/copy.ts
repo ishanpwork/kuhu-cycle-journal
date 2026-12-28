@@ -98,8 +98,12 @@ export function getDailyPepNote(
   if (prediction.currentCycleDay === null) {
     return {
       title: `Ready when you are, ${who}`,
-      body: 'Log your last period in the Calendar or import your Flo export in Profile.',
+      body: 'Log your last period in the Calendar or import your cycle export in Profile.',
     };
+  }
+
+  if (prediction.currentPhase === null) {
+    return { title: 'Listen to how you feel today', body: 'Cycle phase is uncertain. Log your period when it starts and any symptoms you notice.' };
   }
 
   if (prediction.currentPhase === 'menstrual') {
@@ -142,6 +146,12 @@ export function getDailyPepNote(
   }
 
   if (prediction.currentPhase === 'luteal') {
+    if (prediction.isPeriodDelayed && prediction.daysLate > 0) {
+      return {
+        title: 'Period delayed',
+        body: `Cycle Day ${prediction.currentCycleDay ?? '—'} (${prediction.daysLate}d past expected). Cycles naturally shift—log Day 1 whenever flow begins.`,
+      };
+    }
     if (prediction.daysUntilNextPeriod !== null && prediction.daysUntilNextPeriod <= 4) {
       return {
         title: tone === 'sassy_funny' ? 'Zero nonsense buffer' : 'Pre-period buffer zone',
@@ -169,7 +179,7 @@ export function getSaveToast(log: DailyLog, name: string): string {
     return 'Peak LH saved—fertile window updated.';
   }
   if (log.symptoms.length >= 3) {
-    return `Saved ${log.symptoms.length} check-in items. Take it easy today.`;
+    return `Saved ${log.symptoms.length} symptoms. Take it easy today.`;
   }
   if (log.bbtCelsius !== undefined) {
     return `Logged ${log.bbtCelsius}°C. Gold star for morning BBT.`;
