@@ -1,6 +1,6 @@
 # Kuhu — Free-Forever, Offline-First Private Cycle & Period Journal PWA
 
-**Live App & 1-Tap Demo:** [https://ishanpwork.github.io/kuhu-cycle-journal/](https://ishanpwork.github.io/kuhu-cycle-journal/) *(tap **Preview with sample data** on the welcome screen to explore immediately)*
+**Live App & 1-Tap Demo:** [https://getkuhu.pages.dev/](https://getkuhu.pages.dev/) *(tap **Preview with sample data** on the welcome screen to explore immediately)*
 
 **Kuhu** is an open-source, subscription-free, privacy-first cycle and wellness journal built as an installable iOS, Android, and desktop Progressive Web App (PWA).
 

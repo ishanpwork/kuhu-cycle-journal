@@ -663,7 +663,7 @@ export const App: React.FC = () => {
   const liveAppUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
-      : 'https://ishanpwork.github.io/kuhu-cycle-journal/';
+      : 'https://getkuhu.pages.dev/';
 
   const desktopInstallRail = (
     <aside className="desktop-ph-rail no-print" aria-label="Install Kuhu on mobile">
