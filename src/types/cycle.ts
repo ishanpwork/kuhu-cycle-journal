@@ -88,9 +88,9 @@ export interface TodayLayoutConfig {
 }
 
 export type GeminiModelId =
-  | 'gemini-flash-lite-latest'
-  | 'gemini-flash-latest'
-  | 'gemini-pro-latest';
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-3.8-flash'
+  | 'gemini-helium';
 
 export const GEMINI_MODEL_OPTIONS: {
   id: GeminiModelId;
@@ -98,19 +98,19 @@ export const GEMINI_MODEL_OPTIONS: {
   desc: string;
 }[] = [
   {
-    id: 'gemini-flash-lite-latest',
-    label: 'Flash Lite',
-    desc: 'Fastest & lightest (default)',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Flash-Lite 3.5',
+    desc: 'Highest free-tier rate limits (default)',
   },
   {
-    id: 'gemini-flash-latest',
-    label: 'Flash',
+    id: 'gemini-3.8-flash',
+    label: 'Flash 3.8',
     desc: 'Balanced speed & reasoning',
   },
   {
-    id: 'gemini-pro-latest',
-    label: 'Pro',
-    desc: 'Deepest analysis',
+    id: 'gemini-helium',
+    label: 'Helium',
+    desc: 'Deepest free-tier Gemini model',
   },
 ];
 

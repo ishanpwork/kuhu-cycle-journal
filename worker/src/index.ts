@@ -29,18 +29,22 @@ interface StoredCareEvent {
   createdAt: string;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_GEMINI_MODELS = new Set([
-  'gemini-flash-lite-latest',
-  'gemini-flash-latest',
-  'gemini-pro-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-helium',
 ]);
+const LEGACY_GEMINI_ALIASES: Record<string, string> = {
+  'gemini-flash-lite-latest': 'gemini-3.5-flash-lite',
+  'gemini-flash-latest': 'gemini-3.8-flash',
+  'gemini-pro-latest': 'gemini-helium',
+};
 
 function getGeminiEndpoint(model?: unknown): string {
-  const selected =
-    typeof model === 'string' && ALLOWED_GEMINI_MODELS.has(model)
-      ? model
-      : DEFAULT_GEMINI_MODEL;
+  const raw = typeof model === 'string' ? (LEGACY_GEMINI_ALIASES[model] ?? model) : '';
+  const selected = raw && ALLOWED_GEMINI_MODELS.has(raw) ? raw : DEFAULT_GEMINI_MODEL;
   return `https://generativelanguage.googleapis.com/v1beta/models/${selected}:generateContent`;
 }
 
@@ -215,7 +219,7 @@ export default {
     if (parsed.system_instruction) sanitizedPayload.system_instruction = parsed.system_instruction;
     if (parsed.generationConfig) sanitizedPayload.generationConfig = parsed.generationConfig;
 
-    const upstream = await fetch(getGeminiEndpoint(parsed.model), {
+    let upstream = await fetch(getGeminiEndpoint(parsed.model), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -223,6 +227,17 @@ export default {
       },
       body: JSON.stringify(sanitizedPayload),
     });
+
+    if ((upstream.status === 429 || upstream.status === 404 || upstream.status === 503) && parsed.model !== DEFAULT_GEMINI_MODEL) {
+      upstream = await fetch(getGeminiEndpoint(DEFAULT_GEMINI_MODEL), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': env.GEMINI_API_KEY,
+        },
+        body: JSON.stringify(sanitizedPayload),
+      });
+    }
 
     const upstreamBody = await upstream.text();
     return new Response(upstreamBody, {

@@ -5,7 +5,6 @@ import {
   askGeminiCoach,
   assessAiInputGuardrail,
   isGeminiAvailable,
-  parseCheckinWithGemini,
   parseNaturalCheckinOffline,
   resolveGeminiModel,
 } from '../lib/geminiAi';
@@ -135,56 +134,14 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
 
     const base = initialLog ?? createEmptyLog(dateKey);
     const offlineParsed = parseNaturalCheckinOffline(raw, base);
-    const isQuestion = looksLikeQuestion(raw);
+    const hasLogSignals = hasExtractedLogSignals(offlineParsed, base);
 
     setBusy(true);
     setError(null);
-    setParsedPreview(null);
+    setParsedPreview(hasLogSignals ? offlineParsed : null);
 
     try {
-      if (isQuestion) {
-        if (hasExtractedLogSignals(offlineParsed, base)) {
-          setParsedPreview(offlineParsed);
-        }
-        if (aiReady) {
-          const reply = await askGeminiCoach(
-            settings.geminiApiKey,
-            raw,
-            prediction,
-            logs,
-            settings,
-            memory
-          );
-          await recordTurn(raw, reply);
-          setQuery('');
-        } else if (hasExtractedLogSignals(offlineParsed, base)) {
-          const prefix = guardrail.urgentNotice ? `${guardrail.urgentNotice}\n\n` : '';
-          await recordTurn(
-            raw,
-            `${prefix}Spotted check-in details for ${dateKey} below. Tap Save to today to add them, or add a free Gemini key in Profile for full Q&A.`
-          );
-          setQuery('');
-        } else if (guardrail.urgentNotice) {
-          await recordTurn(raw, guardrail.urgentNotice);
-          setQuery('');
-        } else {
-          setError('Add a free Gemini key in Profile → Kuhu AI for Q&A, or type symptoms/vitals to log offline.');
-        }
-        return;
-      }
-
-      const parsed = aiReady
-        ? await parseCheckinWithGemini(settings.geminiApiKey, raw, base, activeModel)
-        : offlineParsed;
-
-      if (hasExtractedLogSignals(parsed, base)) {
-        setParsedPreview(parsed);
-        await recordTurn(
-          raw,
-          `Ready to save what you shared for ${dateKey}. Tap Save to today below whenever it looks right.`
-        );
-        setQuery('');
-      } else if (aiReady) {
+      if (aiReady) {
         const reply = await askGeminiCoach(
           settings.geminiApiKey,
           raw,
@@ -195,10 +152,25 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
         );
         await recordTurn(raw, reply);
         setQuery('');
-      } else {
-        setParsedPreview(parsed);
-        await recordTurn(raw, `Prepared a note check-in for ${dateKey} below.`);
+        return;
+      }
+
+      if (hasLogSignals) {
+        const prefix = guardrail.urgentNotice ? `${guardrail.urgentNotice}\n\n` : '';
+        await recordTurn(
+          raw,
+          `${prefix}Spotted check-in details for ${dateKey} below—tap Save to today to log them, or add a free Gemini key in Profile for full conversation.`
+        );
         setQuery('');
+      } else if (guardrail.urgentNotice) {
+        await recordTurn(raw, guardrail.urgentNotice);
+        setQuery('');
+      } else if (!looksLikeQuestion(raw)) {
+        setParsedPreview(offlineParsed);
+        await recordTurn(raw, `Prepared a note for ${dateKey} below. Tap Save to today whenever you want.`);
+        setQuery('');
+      } else {
+        setError('Add a free Gemini key in Profile → Kuhu AI to chat, or mention symptoms/vitals to log offline.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reach Gemini right now.');
@@ -249,7 +221,7 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
               </h2>
               <p className="section-sub">
                 {aiReady
-                  ? 'Running chat with on-device memory'
+                  ? 'Simple conversation · auto-compacts on device'
                   : 'Type how you feel to quick-log offline'}
               </p>
             </div>
@@ -373,21 +345,23 @@ export const KuhuAiModal: React.FC<KuhuAiModalProps> = ({
             </div>
           )}
 
-          <div className="quick-chip-scroll">
-            {STARTER_PROMPTS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setQuery(p);
-                  void handleSubmit(p);
-                }}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          {memory.messages.length === 0 && (
+            <div className="quick-chip-scroll">
+              {STARTER_PROMPTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setQuery(p);
+                    void handleSubmit(p);
+                  }}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
             <textarea

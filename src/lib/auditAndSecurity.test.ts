@@ -525,7 +525,7 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
 
     const workerSrc = fsMod.readFileSync(new URL('../../worker/src/index.ts', import.meta.url), 'utf8');
     expect(workerSrc).not.toContain('gemini-2.5-flash');
-    expect(workerSrc).toContain('gemini-flash-lite-latest');
+    expect(workerSrc).toContain('gemini-3.5-flash-lite');
 
     const onboardingHtml = renderToStaticMarkup(
       React.createElement(OnboardingFlow, {
@@ -554,10 +554,12 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
   });
 
   it('supports Gemini model selection and self-compacting on-device AI chat memory', async () => {
-    expect(resolveGeminiModel(undefined)).toBe('gemini-flash-lite-latest');
-    expect(resolveGeminiModel('gemini-pro-latest')).toBe('gemini-pro-latest');
-    expect(resolveGeminiModel('gemini-flash-latest')).toBe('gemini-flash-latest');
-    expect(resolveGeminiModel('invalid-model')).toBe('gemini-flash-lite-latest');
+    expect(resolveGeminiModel(undefined)).toBe('gemini-3.5-flash-lite');
+    expect(resolveGeminiModel('gemini-helium')).toBe('gemini-helium');
+    expect(resolveGeminiModel('gemini-3.8-flash')).toBe('gemini-3.8-flash');
+    expect(resolveGeminiModel('gemini-pro-latest')).toBe('gemini-helium');
+    expect(resolveGeminiModel('gemini-flash-lite-latest')).toBe('gemini-3.5-flash-lite');
+    expect(resolveGeminiModel('invalid-model')).toBe('gemini-3.5-flash-lite');
 
     const ssrMemory = await loadAiChatMemory();
     expect(ssrMemory.messages).toEqual([]);
@@ -597,16 +599,16 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
         dateKey: '2026-04-01',
         logs,
         prediction: pred,
-        settings: { ...DEFAULT_SETTINGS, geminiApiKey: 'AIza-test-demo', geminiModel: 'gemini-pro-latest' },
+        settings: { ...DEFAULT_SETTINGS, geminiApiKey: 'AIza-test-demo', geminiModel: 'gemini-helium' },
         onSaveLog: async () => {},
         onUpdateSettings: () => {},
         onClose: () => {},
       })
     );
-    expect(aiWithKeyHtml).toContain('Flash Lite');
-    expect(aiWithKeyHtml).toContain('Flash');
-    expect(aiWithKeyHtml).toContain('Pro');
-    expect(aiWithKeyHtml).toContain('Running chat with on-device memory');
+    expect(aiWithKeyHtml).toContain('Flash-Lite 3.5');
+    expect(aiWithKeyHtml).toContain('Flash 3.8');
+    expect(aiWithKeyHtml).toContain('Helium');
+    expect(aiWithKeyHtml).toContain('Simple conversation');
 
     expect(assessAiInputGuardrail('Why am I bloated on day 15?').status).toBe('ok');
     expect(assessAiInputGuardrail('Soaking a pad every hour and feeling faint').status).toBe(
