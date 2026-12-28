@@ -21,4 +21,11 @@ export const APP_CONFIG = {
   defaultCycleMax: 30,
   defaultPeriodLength: 5,
   defaultPepNote: 'Hydrate, rest when you need to, and never apologize for needing snacks.',
+  repoUrl: 'https://github.com/ishanpwork/kuhu-cycle-journal',
+  /**
+   * Paste your cheapest 0%-platform-fee tip/payment link here (e.g. Ko-fi 'https://ko-fi.com/yourname',
+   * GitHub Sponsors, or a Stripe Payment Link). Leave empty to fall back to the public GitHub repo.
+   */
+  supportUrl: '',
+  proWaitlistUrl: 'https://kuhu-waitlist.ishanpwork.workers.dev/interest',
 } as const;

@@ -7,6 +7,7 @@ import { App } from '../App';
 import { CycleRing } from '../components/CycleRing';
 import { KuhuAiModal } from '../components/KuhuAiModal';
 import { OnboardingFlow } from '../components/OnboardingFlow';
+import { ProfileView } from '../components/ProfileView';
 import { RunningInsightTip } from '../components/RunningInsightTip';
 import {
   buildScriptableWidgetCode,
@@ -517,5 +518,20 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
       })
     );
     expect(onboardingHtml).toContain('Preview with sample data');
+
+    const profileHtml = renderToStaticMarkup(
+      React.createElement(ProfileView, {
+        settings: DEFAULT_SETTINGS,
+        logs: [],
+        prediction: computePrediction([], DEFAULT_SETTINGS),
+        isPersistent: true,
+        onUpdateSettings: () => {},
+        onImportBackup: async () => {},
+        onLoadDemoData: () => {},
+        onClearAll: () => {},
+        onReplayOnboarding: () => {},
+      })
+    );
+    expect(profileHtml).toContain('About us &amp; support');
   });
 });

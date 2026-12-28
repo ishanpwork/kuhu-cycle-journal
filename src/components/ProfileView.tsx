@@ -1,11 +1,15 @@
 import React, { useRef, useState } from 'react';
 import {
   Activity,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
+  Heart,
   HeartHandshake,
+  Info,
   Lock,
   Palette,
   Pause,
@@ -19,6 +23,7 @@ import {
   Upload,
   Watch,
 } from 'lucide-react';
+import { APP_CONFIG } from '../config/appConfig';
 import { buildScriptableWidgetCode, buildShortcutPushUrl } from '../lib/appleHealthBridge';
 import {
   buildCareSnapshot,
@@ -60,7 +65,8 @@ interface ProfileViewProps {
   onPreviewCarerUrl?: (url: string) => void;
 }
 
-type SectionKey = 'care' | 'style' | 'ai' | 'bridge' | 'data' | 'cycle' | 'body' | 'pin';
+type SectionKey = 'care' | 'style' | 'ai' | 'bridge' | 'data' | 'cycle' | 'body' | 'pin' | 'about';
+const PRO_WAITLIST_STORAGE_KEY = 'kuhu:pro-waitlist:submitted';
 
 const THEME_OPTIONS: Array<{ id: ThemeId; label: string; swatches: [string, string, string] }> = [
   { id: 'rose_cream', label: 'Editorial Blush Luxe', swatches: ['#FDF8F8', '#7C2645', '#246858'] },
@@ -104,6 +110,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [careNameDraft, setCareNameDraft] = useState('');
   const [careRoleDraft, setCareRoleDraft] = useState<CareRole>(settings.careCircle?.role ?? 'partner');
   const [careBusy, setCareBusy] = useState(false);
+  const [proPlatform, setProPlatform] = useState<'ios' | 'android' | 'both'>('ios');
+  const [proEmail, setProEmail] = useState('');
+  const [proNote, setProNote] = useState('');
+  const [proBusy, setProBusy] = useState(false);
+  const [proSubmittedCount, setProSubmittedCount] = useState<number | null>(() => {
+    try {
+      const saved = window.localStorage.getItem(PRO_WAITLIST_STORAGE_KEY);
+      return saved ? Number(saved) || 1 : null;
+    } catch {
+      return null;
+    }
+  });
+  const [proError, setProError] = useState<string | null>(null);
 
   const toggleSection = (key: SectionKey) => {
     setOpenSection((prev) => (prev === key ? null : key));
@@ -257,6 +276,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     onUpdateSettings(next);
     setReplacingCare(false);
     setStatusMsg('Care Circle helper removed and link revoked.');
+  };
+
+  const handleProInterest = async () => {
+    if (proBusy) return;
+    setProError(null);
+    const trimmedEmail = proEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setProError('Enter a valid email address or leave it blank.');
+      return;
+    }
+    setProBusy(true);
+    try {
+      const res = await fetch(APP_CONFIG.proWaitlistUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: proPlatform,
+          email: trimmedEmail || undefined,
+          note: proNote.trim() || undefined,
+          source: 'profile_about',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; count?: number; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Could not save right now. Try again shortly.');
+      }
+      const nextCount = typeof data.count === 'number' ? data.count : 1;
+      setProSubmittedCount(nextCount);
+      try {
+        window.localStorage.setItem(PRO_WAITLIST_STORAGE_KEY, String(nextCount));
+      } catch {
+        // ignore storage errors
+      }
+      setStatusMsg('Recorded your interest in Kuhu Pro.');
+    } catch (err) {
+      setProError(
+        err instanceof Error
+          ? err.message
+          : 'Connect to the internet once to register your interest.'
+      );
+    } finally {
+      setProBusy(false);
+    }
   };
 
   return (
@@ -1122,6 +1184,179 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        )}
+      </section>
+
+      {/* Accordion 7: About Us, Support & Pro Native App */}
+      <section className="accordion-card">
+        <button
+          type="button"
+          className="accordion-trigger"
+          aria-expanded={openSection === 'about'}
+          onClick={() => toggleSection('about')}
+        >
+          <span className="accordion-title-wrap">
+            <Info size={18} aria-hidden="true" />
+            <span>
+              <span className="accordion-title">About us &amp; support</span>
+              <span className="accordion-sub">
+                Open source · Support Kuhu · Pro native AI waitlist
+              </span>
+            </span>
+          </span>
+          {openSection === 'about' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {openSection === 'about' && (
+          <div className="accordion-body">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <p className="section-sub" style={{ margin: 0 }}>
+                <strong>Kuhu</strong> is an MIT open-source, zero-tracking cycle journal stored
+                100% locally in your browser&apos;s IndexedDB. Free forever—no ads, no accounts,
+                and no cloud lock-in.
+              </p>
+
+              <div className="hero-actions" style={{ marginTop: 0 }}>
+                <a
+                  href={APP_CONFIG.supportUrl || APP_CONFIG.repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Heart size={16} aria-hidden="true" />
+                  {APP_CONFIG.supportUrl ? 'Support Kuhu' : 'Support / Star'}
+                </a>
+                <a
+                  href={APP_CONFIG.repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ExternalLink size={16} aria-hidden="true" />
+                  GitHub
+                </a>
+              </div>
+
+              <div
+                className="bridge-guide-box"
+                style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Sparkles size={16} color="var(--accent-menstrual)" aria-hidden="true" />
+                  <strong style={{ color: 'var(--ink-primary)' }}>
+                    Kuhu Pro · Native App with Built-in AI
+                  </strong>
+                </div>
+                <p className="section-sub" style={{ margin: 0 }}>
+                  Interested in a native iOS &amp; Android app with built-in private AI (no API key
+                  setup), background Apple Health sync, and home-screen widgets?
+                </p>
+
+                {proSubmittedCount !== null ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      background: 'var(--accent-fertile-soft)',
+                      color: 'var(--accent-fertile)',
+                      fontWeight: 600,
+                      fontSize: '0.86rem',
+                    }}
+                  >
+                    <Check size={16} aria-hidden="true" />
+                    <span>
+                      Interest recorded (#{proSubmittedCount}) — thank you!
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <span className="field-label">Preferred device</span>
+                      <div className="chip-group">
+                        {(
+                          [
+                            { id: 'ios', label: 'iPhone (iOS)' },
+                            { id: 'android', label: 'Android' },
+                            { id: 'both', label: 'Both' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`chip ${proPlatform === opt.id ? 'active menstrual' : ''}`}
+                            onClick={() => setProPlatform(opt.id)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="field-label" htmlFor="pro-waitlist-email">
+                        Email (optional — only for early access)
+                      </label>
+                      <input
+                        id="pro-waitlist-email"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="you@example.com (optional)"
+                        className="text-input"
+                        value={proEmail}
+                        onChange={(e) => {
+                          setProError(null);
+                          setProEmail(e.target.value);
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="field-label" htmlFor="pro-waitlist-note">
+                        What matters most? (optional)
+                      </label>
+                      <input
+                        id="pro-waitlist-note"
+                        type="text"
+                        maxLength={280}
+                        placeholder="e.g. on-device AI, widgets, one-time price..."
+                        className="text-input"
+                        value={proNote}
+                        onChange={(e) => setProNote(e.target.value)}
+                      />
+                    </div>
+
+                    {proError && (
+                      <p
+                        style={{
+                          margin: 0,
+                          color: 'var(--accent-menstrual)',
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {proError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={proBusy}
+                      onClick={() => void handleProInterest()}
+                    >
+                      <Sparkles size={16} aria-hidden="true" />
+                      {proBusy ? 'Recording...' : "I'm interested"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </section>
