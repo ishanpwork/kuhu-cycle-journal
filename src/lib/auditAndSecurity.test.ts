@@ -493,8 +493,10 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
     );
     expect(aiModalHtml).not.toContain('type="password"');
     expect(aiModalHtml).not.toContain('gemini-key-inline');
-    // Defaults to offline Smart chat-to-log when no Gemini API key or proxy is set
-    expect(aiModalHtml).toContain('Extract check-in fields');
+    // Unified single chat input works offline without two separate mode tabs
+    expect(aiModalHtml).toContain('Quick-logging works offline');
+    expect(aiModalHtml).not.toContain('Ask cycle coach');
+    expect(aiModalHtml).not.toContain('Smart chat-to-log');
   });
 
   it('ships launch-ready Open Graph metadata, current Worker Gemini model, and 1-tap onboarding demo', async () => {
