@@ -615,5 +615,20 @@ describe('Apple Health XML, Shortcuts & Watch/Widget Bridge', () => {
       'medical_red_flag'
     );
     expect(assessAiInputGuardrail('I feel like I might hurt myself').status).toBe('crisis');
+
+    const chatScreenHtml = renderToStaticMarkup(
+      React.createElement(KuhuAiModal, {
+        embedded: true,
+        dateKey: '2026-04-01',
+        logs,
+        prediction: pred,
+        settings: { ...DEFAULT_SETTINGS, geminiApiKey: 'AIza-test-demo', geminiModel: 'gemini-3.5-flash-lite' },
+        onSaveLog: async () => {},
+        onUpdateSettings: () => {},
+        onClose: () => {},
+      })
+    );
+    expect(chatScreenHtml).toContain('Kuhu Chat');
+    expect(chatScreenHtml).toContain('chat-screen');
   });
 });
